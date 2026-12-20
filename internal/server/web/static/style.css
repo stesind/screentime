@@ -452,6 +452,46 @@ select {
   border-color: var(--primary);
 }
 
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap input {
+  padding-right: 3rem;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 0.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pw-toggle:hover, .pw-toggle:focus-visible {
+  color: var(--text);
+  background: var(--border);
+}
+
+.pw-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pw-toggle .icon-hide { display: none; }
+.pw-toggle.is-visible .icon-show { display: none; }
+.pw-toggle.is-visible .icon-hide { display: block; }
+
 @media (max-width: 600px) {
   .schedule-table, .schedule-table tbody, .schedule-table tr, .schedule-table td {
     display: block;

@@ -61,6 +61,22 @@ if ('serviceWorker' in navigator) {
 })();
 
 document.addEventListener('click', (e) => {
+  const pwBtn = e.target.closest('[data-pw-toggle]');
+  if (pwBtn) {
+    const input = document.getElementById(pwBtn.getAttribute('data-pw-toggle'));
+    if (!input) return;
+    const showing = input.type === 'password';
+    input.type = showing ? 'text' : 'password';
+    pwBtn.classList.toggle('is-visible', showing);
+    pwBtn.setAttribute('aria-pressed', showing ? 'true' : 'false');
+    const label = pwBtn.getAttribute(showing ? 'data-label-hide' : 'data-label-show') || '';
+    if (label) {
+      pwBtn.setAttribute('aria-label', label);
+      pwBtn.setAttribute('title', label);
+    }
+    return;
+  }
+
   const btn = e.target.closest('[data-copy-target]');
   if (!btn) return;
   const target = document.getElementById(btn.getAttribute('data-copy-target'));
