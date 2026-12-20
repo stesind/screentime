@@ -1,0 +1,75 @@
+{{define "content"}}
+<div class="page-header">
+  <h1>{{.T "settings.heading"}}</h1>
+  <a href="/" class="btn btn-auto btn-sm">{{.T "common.back_overview"}}</a>
+</div>
+
+<div class="card">
+  <h2>{{.T "settings.pw_heading" .User}}</h2>
+  <p class="muted">{{.T "settings.pw_desc"}}</p>
+  <form method="post" action="/settings/password">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="current_password">{{.T "settings.pw_current"}}</label>
+      <input id="current_password" name="current_password" type="password" required autocomplete="current-password">
+    </div>
+    <div class="form-group">
+      <label for="new_password">{{.T "settings.pw_new"}}</label>
+      <input id="new_password" name="new_password" type="password" required minlength="8" autocomplete="new-password">
+    </div>
+    <div class="form-group">
+      <label for="confirm_password">{{.T "settings.pw_confirm"}}</label>
+      <input id="confirm_password" name="confirm_password" type="password" required minlength="8" autocomplete="new-password">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.pw_submit"}}</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>{{.T "settings.api_heading"}}</h2>
+  <p class="muted">{{.T "settings.api_desc"}}</p>
+
+  {{if .NewAPIToken}}
+  <div class="alert alert-warn" style="margin-bottom:0.85rem">
+    <strong>{{.T "settings.api_new_notice" .NewAPITokenName}}</strong>
+    <div class="code-box" id="api-token-box" style="margin-top:0.5rem">{{.NewAPIToken}}</div>
+    <div class="actions-row">
+      <button type="button" class="btn btn-primary btn-auto btn-sm" data-copy-target="api-token-box" data-copied-label="{{.T "common.copied"}}">{{.T "common.copy"}}</button>
+    </div>
+  </div>
+  {{end}}
+
+  <form method="post" action="/settings/tokens/new" style="margin-bottom:1rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="actions-row" style="align-items:flex-end">
+      <div style="flex:1;min-width:180px">
+        <label for="token_name">{{.T "settings.api_name_label"}}</label>
+        <input id="token_name" name="name" type="text" required placeholder="{{.T "settings.api_name_ph"}}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.api_create_btn"}}</button>
+    </div>
+  </form>
+
+  {{if .APITokens}}
+    {{range .APITokens}}
+    <div class="actions-row" style="align-items:center;justify-content:space-between;padding:0.55rem 0;border-top:1px solid var(--border)">
+      <div>
+        <strong>{{.Name}}</strong>
+        <div class="muted">ID: <code>{{.ID}}</code> · {{$.T "settings.api_last_seen" .LastSeenLabel}}</div>
+      </div>
+      <form method="post" action="/settings/tokens/{{.ID}}/delete" onsubmit="return confirm('{{$.T "settings.api_revoke_confirm"}}');" style="flex:0 0 auto">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button type="submit" class="btn btn-danger btn-sm btn-auto">{{$.T "settings.api_revoke_btn"}}</button>
+      </form>
+    </div>
+    {{end}}
+  {{else}}
+    <p class="muted">{{.T "settings.api_empty"}}</p>
+  {{end}}
+</div>
+
+<div class="card">
+  <h2>{{.T "settings.sys_heading"}}</h2>
+  <p class="muted">{{.T "settings.sys_tz"}}: <code>{{.Timezone}}</code> · {{.T "settings.sys_ver"}}: <code>{{.PolicyVersion}}</code> · {{.T "settings.sys_sse"}}: <code>{{.SSEClients}}</code></p>
+</div>
+{{end}}

@@ -1,0 +1,23 @@
+# Beispielkonfiguration fuer /etc/screentime/agent.toml (Rechte 0640, root:_screentime)
+
+# URL des NAS-Servers hinter Traefik
+server_url = "https://screentime.example.com"
+
+# Pfad zur Client-Token-Datei (Rechte 0600, Besitzer _screentime:_screentime)
+token_file = "/etc/screentime/token"
+
+# Lokaler Offline-Cache und Runtime-Verzeichnis (werden von systemd angelegt)
+state_dir = "/var/lib/screentime"
+runtime_dir = "/run/screentime"
+
+# Lokale Opt-in-Liste der zu verwaltenden Kinderkonten (ADR 0003).
+# Hinweis: Konten mit UID < 1000 oder in den Gruppen sudo/wheel/admin werden
+# selbst bei versehentlichem Eintrag niemals gesperrt.
+managed_users = ["lisa"]
+
+# Lokales Pruefintervall (Sekunden) und Server-Heartbeat (Sekunden)
+tick_seconds = 10
+heartbeat_seconds = 30
+
+# Optional: Auch Textkonsolen (TTY) als Bildschirmzeit zaehlen (Standard: false)
+count_tty = false

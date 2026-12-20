@@ -1,0 +1,25 @@
+{{define "content"}}
+<div class="auth-wrap">
+  <div class="card">
+    <div class="card-head">
+      <h1 class="card-title">{{.T "setup.heading"}}</h1>
+    </div>
+    <p class="muted">{{.T "setup.desc"}}</p>
+    <form method="post" action="/setup">
+      <div class="form-group">
+        <label for="username">{{.T "setup.username"}}</label>
+        <input id="username" name="username" type="text" required autocomplete="username" value="{{.FormUsername}}">
+      </div>
+      <div class="form-group">
+        <label for="password">{{.T "setup.password"}}</label>
+        <input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
+      </div>
+      <div class="form-group">
+        <label for="password_confirm">{{.T "setup.password_confirm"}}</label>
+        <input id="password_confirm" name="password_confirm" type="password" required minlength="8" autocomplete="new-password">
+      </div>
+      <button type="submit" class="btn btn-primary">{{.T "setup.submit"}}</button>
+    </form>
+  </div>
+</div>
+{{end}}

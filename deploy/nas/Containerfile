@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+FROM docker.io/library/golang:1.26-alpine AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X main.version=${VERSION}" \
+    -o /out/screentime-server ./cmd/screentime-server
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /out/screentime-server /screentime-server
+
+EXPOSE 8080
+VOLUME ["/data"]
+USER 65532:65532
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/screentime-server", "-healthcheck"]
+
+ENTRYPOINT ["/screentime-server"]

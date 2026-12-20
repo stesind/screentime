@@ -1,0 +1,97 @@
+{{define "content"}}
+<div class="page-header">
+  <h1>{{.T "clients.heading"}}</h1>
+  <a href="/" class="btn btn-auto btn-sm">{{.T "common.back_overview"}}</a>
+</div>
+
+{{if .NewToken}}
+<div class="card" style="border-color: var(--primary)">
+  <h2>{{.T "clients.new_token_title" .NewTokenClient}}</h2>
+  <p class="muted">{{.T "clients.new_token_desc"}}</p>
+  <div class="code-box" id="client-token-box">{{.NewToken}}</div>
+  <div class="actions-row">
+    <button type="button" class="btn btn-primary btn-auto btn-sm" data-copy-target="client-token-box" data-copied-label="{{.T "common.copied"}}">{{.T "common.copy"}}</button>
+  </div>
+</div>
+{{end}}
+
+<div class="card">
+  <h2>{{.T "clients.add_heading"}}</h2>
+  <form method="post" action="/clients/new">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="client_name">{{.T "clients.name_label"}}</label>
+      <input id="client_name" name="name" type="text" required placeholder="{{.T "clients.name_placeholder"}}">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "clients.add_btn"}}</button>
+  </form>
+</div>
+
+{{if not .Clients}}
+<div class="card">
+  <p class="muted">{{.T "clients.empty"}}</p>
+</div>
+{{else}}
+  {{range .Clients}}
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">{{.Name}}</h2>
+        <div class="muted">ID: <code>{{.ID}}</code> · {{$.T "clients.last_seen" .LastSeenLabel}}</div>
+      </div>
+      <span class="badge {{if .Online}}badge-active{{else}}badge-ok{{end}}">{{if .Online}}{{$.T "common.online"}}{{else}}{{$.T "common.offline"}}{{end}}</span>
+    </div>
+
+    <div style="margin:0.75rem 0">
+      <strong>{{$.T "clients.mapped_users"}}</strong>
+      {{if .Mappings}}
+        {{range .Mappings}}
+        <div class="actions-row" style="align-items:center;margin-top:0.4rem">
+          <span class="chip"><code>{{.LinuxUsername}}</code> → <strong>{{.ProfileName}}</strong></span>
+          <form method="post" action="/clients/{{.ClientID}}/unmap" style="flex:0 0 auto">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="hidden" name="linux_username" value="{{.LinuxUsername}}">
+            <button type="submit" class="btn btn-sm btn-auto">{{$.T "common.remove"}}</button>
+          </form>
+        </div>
+        {{end}}
+      {{else}}
+        <div class="muted">{{$.T "clients.mapped_none"}}</div>
+      {{end}}
+    </div>
+
+    {{if $.Profiles}}
+    <form method="post" action="/clients/{{.ID}}/map" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid var(--border)">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <div class="actions-row" style="align-items:flex-end">
+        <div style="flex:1;min-width:140px">
+          <label>{{$.T "clients.linux_user_label"}}</label>
+          <input name="linux_username" type="text" required placeholder="{{$.T "clients.linux_user_ph"}}">
+        </div>
+        <div style="flex:1;min-width:140px">
+          <label>{{$.T "clients.profile_label"}}</label>
+          <select name="profile_id" required>
+            {{range $.Profiles}}
+            <option value="{{.ID}}">{{.Name}}</option>
+            {{end}}
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-auto">{{$.T "clients.map_btn"}}</button>
+      </div>
+    </form>
+    {{end}}
+
+    <div class="actions-row" style="margin-top:1rem;padding-top:0.75rem;border-top:1px solid var(--border)">
+      <form method="post" action="/clients/{{.ID}}/rotate" onsubmit="return confirm('{{$.T "clients.rotate_confirm"}}');" style="flex:0 0 auto">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button type="submit" class="btn btn-sm btn-auto">{{$.T "clients.rotate_btn"}}</button>
+      </form>
+      <form method="post" action="/clients/{{.ID}}/delete" onsubmit="return confirm('{{$.T "clients.delete_confirm"}}');" style="flex:0 0 auto">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button type="submit" class="btn btn-danger btn-sm btn-auto">{{$.T "clients.delete_btn"}}</button>
+      </form>
+    </div>
+  </div>
+  {{end}}
+{{end}}
+{{end}}

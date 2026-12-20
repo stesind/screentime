@@ -1,0 +1,491 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stesind/screentime/internal/protocol"
+)
+
+func newTestServer(t *testing.T, fixedNow time.Time) (*Server, *Store) {
+	t.Helper()
+	store, err := OpenStore(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		loc = time.FixedZone("CET", 3600)
+	}
+	srv, err := New(store, Config{
+		Location:     loc,
+		TrustProxy:   true,
+		Logger:       log.New(io.Discard, "", 0),
+		SSEKeepalive: 500 * time.Millisecond,
+		Now:          func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	return srv, store
+}
+
+func TestPasswordHashAndVerify(t *testing.T) {
+	hash, err := HashPassword("super-secret-123")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if !VerifyPassword("super-secret-123", hash) {
+		t.Fatal("expected valid password to verify")
+	}
+	if VerifyPassword("wrong-password", hash) {
+		t.Fatal("expected wrong password to fail verification")
+	}
+	if _, err := HashPassword("short"); err == nil {
+		t.Fatal("expected error for short password")
+	}
+}
+
+func TestLoginRateLimiter(t *testing.T) {
+	lim := NewLoginRateLimiter(3, time.Minute)
+	now := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+
+	for i := 0; i < 3; i++ {
+		if ok, _ := lim.Allow("1.2.3.4", now); !ok {
+			t.Fatalf("attempt %d should be allowed before block", i)
+		}
+		lim.RecordFailure("1.2.3.4", now)
+	}
+	if ok, wait := lim.Allow("1.2.3.4", now.Add(10*time.Second)); ok || wait <= 0 {
+		t.Fatalf("expected IP to be blocked after 3 failures, got ok=%v wait=%v", ok, wait)
+	}
+	if ok, _ := lim.Allow("1.2.3.4", now.Add(61*time.Second)); !ok {
+		t.Fatal("expected IP to be allowed after backoff window")
+	}
+	lim.Reset("1.2.3.4")
+	if ok, _ := lim.Allow("1.2.3.4", now); !ok {
+		t.Fatal("expected reset to clear block")
+	}
+}
+
+func TestWebAuthSetupCSRFAndPWA(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	srv, _ := newTestServer(t, now)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Unauthenticated GET / redirects to /setup when no admin exists.
+	noRedirect := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := noRedirect.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/setup" {
+		t.Fatalf("expected redirect to /setup, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Setup creates initial admin and returns session cookie.
+	form := url.Values{
+		"username":         {"eltern"},
+		"password":         {"Geheim1234!"},
+		"password_confirm": {"Geheim1234!"},
+	}
+	resp, err = noRedirect.PostForm(ts.URL+"/setup", form)
+	if err != nil {
+		t.Fatalf("POST /setup: %v", err)
+	}
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expected 303 after setup, got %d", resp.StatusCode)
+	}
+	var sessCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("expected session cookie after setup")
+	}
+
+	// Second setup attempt must be rejected.
+	resp, err = noRedirect.PostForm(ts.URL+"/setup", form)
+	if err != nil {
+		t.Fatalf("second POST /setup: %v", err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on second setup, got %d", resp.StatusCode)
+	}
+
+	// Fetch dashboard with session cookie and extract CSRF token.
+	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req.AddCookie(sessCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / authenticated failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	re := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`)
+	matches := re.FindSubmatch(bodyBytes)
+	if len(matches) < 2 {
+		t.Fatal("could not find csrf_token in dashboard HTML")
+	}
+	csrf := string(matches[1])
+
+	// POST without CSRF must fail with 403.
+	badReq, _ := http.NewRequest("POST", ts.URL+"/clients/new", strings.NewReader("name=PC1"))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badReq.AddCookie(sessCookie)
+	resp, err = noRedirect.Do(badReq)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF token, got err=%v status=%d", err, resp.StatusCode)
+	}
+
+	// POST with valid CSRF succeeds.
+	goodForm := url.Values{"csrf_token": {csrf}, "name": {"Kinder-PC"}}
+	goodReq, _ := http.NewRequest("POST", ts.URL+"/clients/new", strings.NewReader(goodForm.Encode()))
+	goodReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	goodReq.AddCookie(sessCookie)
+	resp, err = noRedirect.Do(goodReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 creating client with valid CSRF, got err=%v status=%d", err, resp.StatusCode)
+	}
+
+	// PWA & legal endpoints
+	for _, path := range []string{"/manifest.json", "/sw.js", "/static/icon.svg", "/static/icon-192.png", "/healthz", "/legal"} {
+		r, err := http.Get(ts.URL + path)
+		if err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: err=%v status=%v", path, err, r.StatusCode)
+		}
+		r.Body.Close()
+	}
+}
+
+func TestClientProtocolMultiPCAndSSE(t *testing.T) {
+	// 2026-12-21T16:00:00+01:00
+	loc := time.FixedZone("CET", 3600)
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, loc)
+	srv, store := newTestServer(t, now)
+
+	if _, err := store.SaveProfile(Profile{
+		ID:             "lisa",
+		Name:           "Lisa",
+		GraceMinutes:   2,
+		DailyLimitsMin: map[string]int{"mon": 60},
+		Windows:        map[string][][2]string{"mon": {{"15:00", "19:30"}}},
+	}, true); err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+
+	c1, tok1, err := store.CreateClient("CachyOS-PC")
+	if err != nil {
+		t.Fatalf("CreateClient 1: %v", err)
+	}
+	c2, tok2, err := store.CreateClient("Ubuntu-Laptop")
+	if err != nil {
+		t.Fatalf("CreateClient 2: %v", err)
+	}
+	if _, err := store.UpsertClientMapping(c1.ID, "lisa", "lisa"); err != nil {
+		t.Fatalf("map c1: %v", err)
+	}
+	if _, err := store.UpsertClientMapping(c2.ID, "lisa_nb", "lisa"); err != nil {
+		t.Fatalf("map c2: %v", err)
+	}
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Unauthorized request rejected.
+	resp, err := http.Get(ts.URL + "/api/v1/client/policy")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got err=%v status=%d", err, resp.StatusCode)
+	}
+
+	// Client 1 reports 900s usage via heartbeat.
+	hbBody, _ := json.Marshal(protocol.HeartbeatRequest{
+		Date:        "2026-12-21",
+		UsageSec:    map[string]int{"lisa": 900},
+		ActiveUsers: []string{"lisa"},
+	})
+	hbReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/client/heartbeat", bytes.NewReader(hbBody))
+	hbReq.Header.Set("Authorization", "Bearer "+tok1)
+	hbResp, err := http.DefaultClient.Do(hbReq)
+	if err != nil || hbResp.StatusCode != http.StatusOK {
+		t.Fatalf("client1 heartbeat failed: err=%v status=%v", err, hbResp.StatusCode)
+	}
+	hbResp.Body.Close()
+
+	// Client 2 fetches policy and must see used_elsewhere_sec = 900 for lisa_nb.
+	polReq, _ := http.NewRequest("GET", ts.URL+"/api/v1/client/policy", nil)
+	polReq.Header.Set("Authorization", "Bearer "+tok2)
+	polResp, err := http.DefaultClient.Do(polReq)
+	if err != nil || polResp.StatusCode != http.StatusOK {
+		t.Fatalf("client2 policy failed: err=%v status=%v", err, polResp.StatusCode)
+	}
+	var pol protocol.PolicyResponse
+	if err := json.NewDecoder(polResp.Body).Decode(&pol); err != nil {
+		t.Fatalf("decode policy: %v", err)
+	}
+	polResp.Body.Close()
+
+	up, ok := pol.Users["lisa_nb"]
+	if !ok {
+		t.Fatalf("expected lisa_nb in policy users, got %+v", pol.Users)
+	}
+	if up.UsedElsewhereSec != 900 {
+		t.Fatalf("expected used_elsewhere_sec=900, got %d", up.UsedElsewhereSec)
+	}
+
+	// Connect SSE stream for Client 1 and verify instant policy_changed push on bonus.
+	sseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, "GET", ts.URL+"/api/v1/client/events", nil)
+	sseReq.Header.Set("Authorization", "Bearer "+tok1)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil || sseResp.StatusCode != http.StatusOK {
+		t.Fatalf("SSE connect failed: err=%v status=%v", err, sseResp.StatusCode)
+	}
+	defer sseResp.Body.Close()
+
+	scanner := bufio.NewScanner(sseResp.Body)
+	// Read initial ": connected" line.
+	if !scanner.Scan() || !strings.HasPrefix(scanner.Text(), ": connected") {
+		t.Fatalf("expected initial SSE comment, got %q (err=%v)", scanner.Text(), scanner.Err())
+	}
+
+	// Trigger bonus adjustment and broadcast.
+	_, ver, err := store.AdjustBonus("lisa", "2026-12-21", 30)
+	if err != nil {
+		t.Fatalf("AdjustBonus: %v", err)
+	}
+	srv.broker.NotifyPolicyChanged(ver)
+
+	foundEvent := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "event: policy_changed") {
+			foundEvent = true
+			break
+		}
+	}
+	if !foundEvent {
+		t.Fatalf("did not receive policy_changed SSE event (err=%v)", scanner.Err())
+	}
+}
+
+func TestAdminRESTAPIForHomeAssistant(t *testing.T) {
+	loc := time.FixedZone("CET", 3600)
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, loc)
+	srv, store := newTestServer(t, now)
+
+	if _, err := store.SaveProfile(Profile{
+		ID:             "lisa",
+		Name:           "Lisa",
+		GraceMinutes:   2,
+		DailyLimitsMin: map[string]int{"mon": 60},
+		Windows:        map[string][][2]string{"mon": {{"15:00", "19:30"}}},
+	}, true); err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+
+	_, clientToken, err := store.CreateClient("Kinder-PC")
+	if err != nil {
+		t.Fatalf("CreateClient: %v", err)
+	}
+	apiTok, rawAPIToken, err := store.CreateAPIToken("Home Assistant")
+	if err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Strict token scope separation:
+	// 1. Client PC token must NOT access /api/v1/admin/*
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/admin/profiles", nil)
+	req.Header.Set("Authorization", "Bearer "+clientToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when client token calls admin API, got err=%v status=%v", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 2. Admin API token must NOT access /api/v1/client/*
+	req, _ = http.NewRequest("GET", ts.URL+"/api/v1/client/policy", nil)
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when admin API token calls client API, got err=%v status=%v", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 3. GET /api/v1/admin/profiles succeeds and keys profiles by ID.
+	req, _ = http.NewRequest("GET", ts.URL+"/api/v1/admin/profiles", nil)
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/admin/profiles failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	var listResp AdminProfilesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+		t.Fatalf("decode profiles list: %v", err)
+	}
+	resp.Body.Close()
+	lisa, ok := listResp.Profiles["lisa"]
+	if !ok || !lisa.Allowed || lisa.RemainingMin != 60 {
+		t.Fatalf("unexpected lisa status: %+v", lisa)
+	}
+
+	// 4. Relative bonus (+15m) -> 75m remaining.
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/admin/profiles/lisa/bonus", strings.NewReader(`{"delta_min":15}`))
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST bonus delta_min failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	var st AdminProfileStatus
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if st.BonusMinToday != 15 || st.RemainingMin != 75 {
+		t.Fatalf("expected bonus=15 remaining=75, got %+v", st)
+	}
+
+	// 5. Idempotent set_min (-20m, e.g. Family Link sync) -> 40m remaining, even if called twice!
+	for i := 0; i < 2; i++ {
+		req, _ = http.NewRequest("POST", ts.URL+"/api/v1/admin/profiles/lisa/bonus", strings.NewReader(`{"set_min":-20}`))
+		req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST bonus set_min #%d failed: err=%v status=%v", i, err, resp.StatusCode)
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&st)
+		resp.Body.Close()
+		if st.BonusMinToday != -20 || st.RemainingMin != 40 {
+			t.Fatalf("expected idempotent bonus=-20 remaining=40, got %+v", st)
+		}
+	}
+
+	// 6. Lock & Unlock
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/admin/profiles/lisa/lock", strings.NewReader(`{"minutes":30}`))
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST lock failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if st.Allowed || !st.ManuallyLocked || st.Status != "locked" {
+		t.Fatalf("expected locked profile, got %+v", st)
+	}
+
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/admin/profiles/lisa/unlock", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST unlock failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if !st.Allowed || st.ManuallyLocked {
+		t.Fatalf("expected unlocked profile, got %+v", st)
+	}
+
+	// 7. Revoking API token immediately invalidates it.
+	if err := store.DeleteAPIToken(apiTok.ID); err != nil {
+		t.Fatalf("DeleteAPIToken: %v", err)
+	}
+	req, _ = http.NewRequest("GET", ts.URL+"/api/v1/admin/profiles", nil)
+	req.Header.Set("Authorization", "Bearer "+rawAPIToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after revoking API token, got err=%v status=%v", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+func TestI18nCatalogParityAndLanguageSwitch(t *testing.T) {
+	// Verify every key in de exists in en and vice versa.
+	for k := range translations["de"] {
+		if _, ok := translations["en"][k]; !ok {
+			t.Errorf("missing English translation for key %q", k)
+		}
+	}
+	for k := range translations["en"] {
+		if _, ok := translations["de"][k]; !ok {
+			t.Errorf("missing German translation for key %q", k)
+		}
+	}
+
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	srv, _ := newTestServer(t, now)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// Accept-Language: en renders English legal & setup pages.
+	req, _ := http.NewRequest("GET", ts.URL+"/legal", nil)
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9,de;q=0.5")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /legal (en) failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `<html lang="en">`) || !strings.Contains(string(body), "Privacy Notice") {
+		t.Fatalf("expected English legal page, got: %s", string(body)[:200])
+	}
+
+	// Language switch sets cookie and prevents open redirects.
+	noRedirect := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err = noRedirect.Get(ts.URL + "/lang/en?next=https://evil.example/phish")
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("GET /lang/en failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/" {
+		t.Fatalf("expected open redirect sanitized to '/', got %q", loc)
+	}
+	var langCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == langCookieName {
+			langCookie = c
+		}
+	}
+	if langCookie == nil || langCookie.Value != "en" {
+		t.Fatalf("expected screentime_lang=en cookie, got %+v", langCookie)
+	}
+
+	// Cookie overrides Accept-Language: de.
+	req, _ = http.NewRequest("GET", ts.URL+"/setup", nil)
+	req.Header.Set("Accept-Language", "de-DE,de;q=0.9")
+	req.AddCookie(langCookie)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /setup with en cookie failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "Set up ScreenTime") {
+		t.Fatalf("expected English setup page when en cookie is set")
+	}
+}

@@ -1,0 +1,21 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+/screentime-server
+/screentime-agent
+*.exe
+*.test
+*.out
+
+# Local data / secrets
+deploy/nas/data/
+*.db
+*.db-shm
+*.db-wal
+.env
+*.local.toml
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

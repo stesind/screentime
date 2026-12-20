@@ -1,0 +1,58 @@
+#!/bin/sh
+# Fail-Open PAM-Login-Blocker fuer screentime (ADR 0003).
+# Einbindung (account-Stack):
+#   Arch / CachyOS (/etc/pam.d/system-login):
+#     account required pam_exec.so quiet /usr/local/libexec/screentime-pam-check
+#   Ubuntu (/etc/pam.d/common-account):
+#     account required pam_exec.so quiet /usr/local/libexec/screentime-pam-check
+
+# Fail-Open bei fehlender Benutzerinformation
+[ -n "${PAM_USER:-}" ] || exit 0
+
+UID_NUM=$(id -u "$PAM_USER" 2>/dev/null) || exit 0
+
+# Systemkonten und root niemals sperren (UID < 1000)
+if [ "$UID_NUM" -lt 1000 ] 2>/dev/null; then
+    exit 0
+fi
+
+# Sudo-/Admin-Konten niemals sperren (Arch/CachyOS: wheel, Ubuntu: sudo/admin)
+GROUPS_LIST=$(id -Gn "$PAM_USER" 2>/dev/null) || exit 0
+for grp in $GROUPS_LIST; do
+    case "$grp" in
+        sudo|wheel|admin)
+            exit 0
+            ;;
+    esac
+done
+
+BLOCK_DIR="${SCREENTIME_RUNTIME_DIR:-/run/screentime}/blocked"
+BLOCK_FILE="${BLOCK_DIR}/${UID_NUM}"
+
+# Fail-Open: Wenn Sperrdatei nicht existiert, Login erlauben
+[ -f "$BLOCK_FILE" ] || exit 0
+
+# Nur vertrauen, wenn die Datei dem Dienstkonto _screentime gehoert
+EXPECTED_OWNER="${SCREENTIME_AGENT_USER:-_screentime}"
+OWNER=$(stat -c '%U' "$BLOCK_FILE" 2>/dev/null) || exit 0
+if [ "$OWNER" != "$EXPECTED_OWNER" ]; then
+    exit 0
+fi
+
+REASON=$(head -n 1 "$BLOCK_FILE" 2>/dev/null)
+case "$REASON" in
+    manual_lock)
+        echo "Bildschirmzeit: Zugang wurde manuell gesperrt." >&2
+        ;;
+    outside_window)
+        echo "Bildschirmzeit: Anmeldung aktuell ausserhalb des erlaubten Zeitfensters." >&2
+        ;;
+    day_blocked)
+        echo "Bildschirmzeit: Heute ist keine Bildschirmzeit freigegeben." >&2
+        ;;
+    *)
+        echo "Bildschirmzeit: Tageslimit fuer heute aufgebraucht." >&2
+        ;;
+esac
+
+exit 1

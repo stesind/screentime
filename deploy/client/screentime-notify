@@ -1,0 +1,76 @@
+#!/bin/sh
+# Unprivilegierter User-Notifier fuer Desktop-Warnungen (15 / 5 / 1 Min & Bonuszeit).
+# Liest ausschliesslich /run/screentime/status/<UID>.json und nutzt notify-send.
+
+UID_NUM=$(id -u)
+STATUS_FILE="${SCREENTIME_RUNTIME_DIR:-/run/screentime}/status/${UID_NUM}.json"
+
+command -v notify-send >/dev/null 2>&1 || exit 0
+
+LAST_DATE=""
+WARNED_15=0
+WARNED_5=0
+WARNED_1=0
+WARNED_GRACE=0
+LAST_BONUS=""
+
+extract_str() {
+    sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$2" 2>/dev/null
+}
+
+extract_num() {
+    sed -n "s/.*\"$1\":\(-\{0,1\}[0-9][0-9]*\).*/\1/p" "$2" 2>/dev/null
+}
+
+while true; do
+    if [ -r "$STATUS_FILE" ]; then
+        CUR_DATE=$(extract_str "date" "$STATUS_FILE")
+        REM_SEC=$(extract_num "remaining_sec" "$STATUS_FILE")
+        BONUS=$(extract_num "bonus_min_today" "$STATUS_FILE")
+        GRACE=$(extract_num "grace_remaining_sec" "$STATUS_FILE")
+
+        if [ -n "$CUR_DATE" ] && [ "$CUR_DATE" != "$LAST_DATE" ]; then
+            LAST_DATE="$CUR_DATE"
+            WARNED_15=0
+            WARNED_5=0
+            WARNED_1=0
+            WARNED_GRACE=0
+            LAST_BONUS="$BONUS"
+        fi
+
+        if [ -n "$BONUS" ] && [ -n "$LAST_BONUS" ] && [ "$BONUS" != "$LAST_BONUS" ]; then
+            if [ "$BONUS" -gt "$LAST_BONUS" ] 2>/dev/null; then
+                DIFF=$((BONUS - LAST_BONUS))
+                notify-send -u normal -a "ScreenTime" "Bonuszeit erhalten" "+${DIFF} Minuten wurden hinzugefügt."
+                WARNED_15=0
+                WARNED_5=0
+                WARNED_1=0
+                WARNED_GRACE=0
+            fi
+            LAST_BONUS="$BONUS"
+        fi
+
+        if [ -n "$GRACE" ] && [ "$GRACE" -gt 0 ] 2>/dev/null; then
+            if [ "$WARNED_GRACE" -eq 0 ]; then
+                notify-send -u critical -a "ScreenTime" "Bildschirmzeit abgelaufen" "Sitzung wird in Kürze beendet. Bitte offene Arbeit speichern!"
+                WARNED_GRACE=1
+            fi
+        elif [ -n "$REM_SEC" ] && [ "$REM_SEC" -gt 0 ] 2>/dev/null; then
+            WARNED_GRACE=0
+            if [ "$REM_SEC" -le 60 ] && [ "$WARNED_1" -eq 0 ]; then
+                notify-send -u critical -a "ScreenTime" "Noch 1 Minute Bildschirmzeit" "Bitte speichere jetzt deine offenen Dateien."
+                WARNED_1=1
+                WARNED_5=1
+                WARNED_15=1
+            elif [ "$REM_SEC" -le 300 ] && [ "$WARNED_5" -eq 0 ]; then
+                notify-send -u normal -a "ScreenTime" "Noch 5 Minuten Bildschirmzeit" "In 5 Minuten wird der Bildschirm gesperrt."
+                WARNED_5=1
+                WARNED_15=1
+            elif [ "$REM_SEC" -le 900 ] && [ "$WARNED_15" -eq 0 ]; then
+                notify-send -u low -a "ScreenTime" "Noch 15 Minuten Bildschirmzeit" "Es verbleiben noch 15 Minuten."
+                WARNED_15=1
+            fi
+        fi
+    fi
+    sleep 5
+done

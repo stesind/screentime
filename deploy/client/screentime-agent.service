@@ -1,0 +1,36 @@
+[Unit]
+Description=ScreenTime Client Agent (Offline-first Bildschirmzeit)
+After=systemd-logind.service dbus.service
+Wants=network-online.target
+After=network-online.target
+Before=display-manager.service
+
+[Service]
+Type=simple
+User=_screentime
+Group=_screentime
+ExecStart=/usr/local/bin/screentime-agent -config /etc/screentime/agent.toml
+Restart=on-failure
+RestartSec=5
+
+# Persistenter Offline-Cache (/var/lib/screentime) und flüchtige Runtime-Dateien (/run/screentime)
+StateDirectory=screentime
+StateDirectoryMode=0700
+RuntimeDirectory=screentime
+RuntimeDirectoryMode=0755
+
+# Systemd-Härtung (ADR 0003)
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,962 @@
+package server
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/stesind/screentime/internal/policy"
+)
+
+//go:embed web/templates/*.html web/static/*
+var webFS embed.FS
+
+func parseTemplates() (map[string]*template.Template, error) {
+	pages := []string{
+		"setup.html",
+		"login.html",
+		"dashboard.html",
+		"profile_form.html",
+		"clients.html",
+		"settings.html",
+		"legal.html",
+	}
+	out := make(map[string]*template.Template, len(pages))
+	for _, p := range pages {
+		t, err := template.ParseFS(webFS, "web/templates/layout.html", "web/templates/"+p)
+		if err != nil {
+			return nil, fmt.Errorf("parse template %s: %w", p, err)
+		}
+		out[p] = t
+	}
+	return out, nil
+}
+
+func (s *Server) renderPage(w http.ResponseWriter, name string, status int, data any) {
+	t, ok := s.templates[name]
+	if !ok {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := t.ExecuteTemplate(w, "layout", data); err != nil {
+		s.logger.Printf("render %s error: %v", name, err)
+	}
+}
+
+func (s *Server) staticFileHandler() http.Handler {
+	sub, err := fs.Sub(webFS, "web/static")
+	if err != nil {
+		panic(err)
+	}
+	return http.StripPrefix("/static/", http.FileServer(http.FS(sub)))
+}
+
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	b, err := webFS.ReadFile("web/static/manifest.json")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	b, err := webFS.ReadFile("web/static/sw.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleLangSwitch(w http.ResponseWriter, r *http.Request) {
+	code := normalizeLang(r.PathValue("code"))
+	if code == "" {
+		code = "de"
+	}
+	setLangCookie(w, code, isRequestHTTPS(r, s.trustProxy))
+	next := safeRedirectTarget(r.URL.Query().Get("next"))
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Server) currentSession(r *http.Request) (*WebSession, string) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, ""
+	}
+	ws, err := s.store.GetWebSession(c.Value)
+	if err != nil {
+		return nil, ""
+	}
+	return ws, c.Value
+}
+
+func (s *Server) requireAuth(next func(http.ResponseWriter, *http.Request, *WebSession)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		count, err := s.store.AdminCount()
+		if err == nil && count == 0 {
+			http.Redirect(w, r, "/setup", http.StatusSeeOther)
+			return
+		}
+		ws, _ := s.currentSession(r)
+		if ws == nil {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if !verifySameOrigin(r) {
+				http.Error(w, "Invalid origin (CSRF protection)", http.StatusForbidden)
+				return
+			}
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form data", http.StatusBadRequest)
+				return
+			}
+			tok := r.FormValue("csrf_token")
+			if !ConstantTimeEqualStrings(tok, ws.CSRFToken) {
+				http.Error(w, "Invalid CSRF token. Please reload the page.", http.StatusForbidden)
+				return
+			}
+		}
+		next(w, r, ws)
+	}
+}
+
+type basePageData struct {
+	Lang        string
+	CurrentPath string
+	Title       string
+	User        string
+	CSRFToken   string
+	ActiveNav   string
+	Flash       string
+	Error       string
+}
+
+func (b basePageData) T(key string, args ...any) string {
+	return T(b.Lang, key, args...)
+}
+
+func newBasePage(r *http.Request, ws *WebSession, title, activeNav, flash, errMsg string) basePageData {
+	lang := detectLang(r)
+	bp := basePageData{
+		Lang:        lang,
+		CurrentPath: r.URL.Path,
+		Title:       title,
+		ActiveNav:   activeNav,
+		Flash:       flash,
+		Error:       errMsg,
+	}
+	if ws != nil {
+		bp.User = ws.Username
+		bp.CSRFToken = ws.CSRFToken
+	}
+	return bp
+}
+
+// --- Setup, Login & Legal ---
+
+func (s *Server) handleLegalGet(w http.ResponseWriter, r *http.Request) {
+	ws, _ := s.currentSession(r)
+	lang := detectLang(r)
+	s.renderPage(w, "legal.html", http.StatusOK, newBasePage(r, ws, T(lang, "legal.title"), "", "", ""))
+}
+
+func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
+	count, err := s.store.AdminCount()
+	if err != nil {
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+	if count > 0 {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	lang := detectLang(r)
+	s.renderPage(w, "setup.html", http.StatusOK, struct {
+		basePageData
+		FormUsername string
+	}{
+		basePageData: newBasePage(r, nil, T(lang, "setup.title"), "", "", ""),
+		FormUsername: "admin",
+	})
+}
+
+func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin", http.StatusForbidden)
+		return
+	}
+	count, err := s.store.AdminCount()
+	if err != nil {
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+	if count > 0 {
+		http.Error(w, "Setup already completed", http.StatusForbidden)
+		return
+	}
+
+	lang := detectLang(r)
+	_ = r.ParseForm()
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	confirm := r.FormValue("password_confirm")
+
+	renderErr := func(msg string) {
+		s.renderPage(w, "setup.html", http.StatusBadRequest, struct {
+			basePageData
+			FormUsername string
+		}{
+			basePageData: newBasePage(r, nil, T(lang, "setup.title"), "", "", msg),
+			FormUsername: username,
+		})
+	}
+
+	if username == "" {
+		renderErr(T(lang, "setup.err_user"))
+		return
+	}
+	if len(password) < 8 {
+		renderErr(T(lang, "setup.err_pass_len"))
+		return
+	}
+	if password != confirm {
+		renderErr(T(lang, "setup.err_pass_match"))
+		return
+	}
+
+	hash, err := HashPassword(password)
+	if err != nil {
+		renderErr(T(lang, "setup.err_pass_len"))
+		return
+	}
+	if err := s.store.CreateAdmin(username, hash); err != nil {
+		renderErr(T(lang, "setup.err_create"))
+		return
+	}
+
+	admin, err := s.store.GetAdminByUsername(username)
+	if err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	rawTok, sess, err := s.store.CreateWebSession(admin.ID)
+	if err == nil {
+		setSessionCookie(w, rawTok, isRequestHTTPS(r, s.trustProxy), sess.ExpiresAt)
+	}
+	http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "setup.flash_created")), http.StatusSeeOther)
+}
+
+func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
+	count, err := s.store.AdminCount()
+	if err == nil && count == 0 {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	if ws, _ := s.currentSession(r); ws != nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	lang := detectLang(r)
+	s.renderPage(w, "login.html", http.StatusOK, struct {
+		basePageData
+		FormUsername string
+	}{
+		basePageData: newBasePage(r, nil, T(lang, "login.title"), "", r.URL.Query().Get("flash"), ""),
+	})
+}
+
+func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin", http.StatusForbidden)
+		return
+	}
+	lang := detectLang(r)
+	ip := clientIP(r, s.trustProxy)
+	now := s.now()
+	if allowed, wait := s.limiter.Allow(ip, now); !allowed {
+		s.renderPage(w, "login.html", http.StatusTooManyRequests, struct {
+			basePageData
+			FormUsername string
+		}{
+			basePageData: newBasePage(r, nil, T(lang, "login.title"), "", "", T(lang, "login.err_ratelimit", formatRetryAfterLocalized(lang, wait))),
+		})
+		return
+	}
+
+	_ = r.ParseForm()
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+
+	admin, err := s.store.GetAdminByUsername(username)
+	if err != nil || !VerifyPassword(password, admin.PasswordHash) {
+		s.limiter.RecordFailure(ip, now)
+		s.renderPage(w, "login.html", http.StatusUnauthorized, struct {
+			basePageData
+			FormUsername string
+		}{
+			basePageData: newBasePage(r, nil, T(lang, "login.title"), "", "", T(lang, "login.err_invalid")),
+			FormUsername: username,
+		})
+		return
+	}
+
+	s.limiter.Reset(ip)
+	s.store.CleanupExpiredSessions()
+	rawTok, sess, err := s.store.CreateWebSession(admin.ID)
+	if err != nil {
+		http.Error(w, "Could not create session", http.StatusInternalServerError)
+		return
+	}
+	setSessionCookie(w, rawTok, isRequestHTTPS(r, s.trustProxy), sess.ExpiresAt)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogoutPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	_, raw := s.currentSession(r)
+	_ = s.store.DeleteWebSession(raw)
+	clearSessionCookie(w, isRequestHTTPS(r, s.trustProxy))
+	http.Redirect(w, r, "/login?flash="+url.QueryEscape(T(lang, "login.flash_loggedout")), http.StatusSeeOther)
+}
+
+// --- Dashboard ---
+
+type chipView struct {
+	Label  string
+	Online bool
+}
+
+type dashboardCardView struct {
+	ID                string
+	Name              string
+	Subtitle          string
+	StatusLabel       string
+	BadgeClass        string
+	RemainingText     string
+	HasDailyLimit     bool
+	ProgressPct       int
+	ProgressClass     string
+	UsedLabel         string
+	LimitLabel        string
+	BonusText         string
+	NoDailyLimitLabel string
+	IsManuallyLocked  bool
+	Chips             []chipView
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	now := s.now().In(s.loc)
+	states, err := s.store.GetDashboardStates(s.loc, now)
+	if err != nil {
+		s.logger.Printf("dashboard error: %v", err)
+		http.Error(w, "Failed to load dashboard", http.StatusInternalServerError)
+		return
+	}
+
+	cards := make([]dashboardCardView, 0, len(states))
+	for _, st := range states {
+		cards = append(cards, buildDashboardCard(lang, st, now))
+	}
+
+	dayLabel := weekdayLabel(lang, policy.WeekdayKey(now.Weekday()))
+	s.renderPage(w, "dashboard.html", http.StatusOK, struct {
+		basePageData
+		TodayLabel string
+		AsOfLabel  string
+		Cards      []dashboardCardView
+	}{
+		basePageData: newBasePage(r, ws, T(lang, "dash.title"), "dashboard", r.URL.Query().Get("flash"), r.URL.Query().Get("error")),
+		TodayLabel:   fmt.Sprintf("%s, %s", dayLabel, formatDateLocalized(lang, now)),
+		AsOfLabel:    T(lang, "dash.as_of", now.Format("15:04")),
+		Cards:        cards,
+	})
+}
+
+func buildDashboardCard(lang string, st ProfileDashboardState, now time.Time) dashboardCardView {
+	dec := st.Decision
+	manualLocked := st.Profile.LockedUntil != nil && now.Before(*st.Profile.LockedUntil)
+
+	statusLabel := T(lang, "dash.status.idle")
+	badgeClass := "badge-ok"
+	subtitle := T(lang, "dash.sub.ready")
+
+	if !dec.Allowed {
+		badgeClass = "badge-locked"
+		switch dec.Reason {
+		case policy.ReasonManualLock:
+			statusLabel = T(lang, "dash.status.locked")
+			subtitle = T(lang, "dash.sub.manual_lock")
+		case policy.ReasonDayBlocked:
+			statusLabel = T(lang, "dash.status.locked")
+			subtitle = T(lang, "dash.sub.day_blocked")
+		case policy.ReasonOutsideWindow:
+			statusLabel = T(lang, "dash.status.window")
+			badgeClass = "badge-warn"
+			if dec.NextWindowStart != "" {
+				subtitle = T(lang, "dash.sub.next_window", dec.NextWindowStart)
+			} else {
+				subtitle = T(lang, "dash.sub.outside_win")
+			}
+		case policy.ReasonDailyLimit:
+			statusLabel = T(lang, "dash.status.exhausted")
+			subtitle = T(lang, "dash.sub.daily_limit")
+		}
+	} else if len(st.ActiveClients) > 0 {
+		statusLabel = T(lang, "dash.status.active")
+		badgeClass = "badge-active"
+		subtitle = T(lang, "dash.sub.active_on", strings.Join(st.ActiveClients, ", "))
+	}
+
+	remainingText := T(lang, "dash.rem_unlimited")
+	if !dec.Allowed {
+		remainingText = T(lang, "dash.rem_zero")
+	} else if dec.RemainingSec >= 0 {
+		remainingText = T(lang, "dash.rem_value", formatDurationLocalized(lang, dec.RemainingSec))
+	}
+
+	hasDaily := dec.DailyLimitSec >= 0
+	pct := 0
+	progClass := ""
+	if hasDaily {
+		if dec.DailyLimitSec == 0 {
+			pct = 100
+			progClass = "danger"
+		} else {
+			pct = (st.TotalUsedSec * 100) / dec.DailyLimitSec
+			if pct > 100 {
+				pct = 100
+			}
+			if pct >= 95 || !dec.Allowed {
+				progClass = "danger"
+			} else if pct >= 80 {
+				progClass = "warn"
+			}
+		}
+	}
+
+	onlineSet := map[string]bool{}
+	for _, oc := range st.OnlineClients {
+		onlineSet[oc] = true
+	}
+	chips := make([]chipView, 0, len(st.MappedClients))
+	for _, m := range st.MappedClients {
+		chips = append(chips, chipView{
+			Label:  m.ClientName + " (" + m.LinuxUsername + ")",
+			Online: onlineSet[m.ClientName],
+		})
+	}
+
+	usedStr := formatDurationLocalized(lang, st.TotalUsedSec)
+	limitStr := formatDurationLocalized(lang, dec.DailyLimitSec)
+	bonusText := ""
+	if st.BonusMinToday != 0 {
+		bonusText = T(lang, "dash.bonus_unit", st.BonusMinToday)
+	}
+
+	return dashboardCardView{
+		ID:                st.Profile.ID,
+		Name:              st.Profile.Name,
+		Subtitle:          subtitle,
+		StatusLabel:       statusLabel,
+		BadgeClass:        badgeClass,
+		RemainingText:     remainingText,
+		HasDailyLimit:     hasDaily,
+		ProgressPct:       pct,
+		ProgressClass:     progClass,
+		UsedLabel:         T(lang, "dash.used_label", usedStr),
+		LimitLabel:        T(lang, "dash.limit_label", limitStr),
+		BonusText:         bonusText,
+		NoDailyLimitLabel: T(lang, "dash.no_daily_limit", usedStr),
+		IsManuallyLocked:  manualLocked,
+		Chips:             chips,
+	}
+}
+
+// --- Quick Actions (Bonus / Lock / Unlock) ---
+
+func (s *Server) handleProfileBonus(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	delta, err := strconv.Atoi(r.FormValue("delta_min"))
+	if err != nil || delta == 0 || delta < -240 || delta > 240 {
+		http.Redirect(w, r, "/?error="+url.QueryEscape(T(lang, "dash.err_bonus_invalid")), http.StatusSeeOther)
+		return
+	}
+	today := s.now().In(s.loc).Format("2006-01-02")
+	_, ver, err := s.store.AdjustBonus(id, today, delta)
+	if err != nil {
+		http.Redirect(w, r, "/?error="+url.QueryEscape(T(lang, "dash.err_bonus_save")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "dash.flash_bonus", delta)), http.StatusSeeOther)
+}
+
+func (s *Server) handleProfileLock(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	now := s.now().In(s.loc)
+	endOfDay := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, s.loc)
+	ver, err := s.store.SetProfileLock(id, &endOfDay)
+	if err != nil {
+		http.Redirect(w, r, "/?error="+url.QueryEscape(T(lang, "dash.err_lock")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "dash.flash_locked")), http.StatusSeeOther)
+}
+
+func (s *Server) handleProfileUnlock(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	ver, err := s.store.SetProfileLock(id, nil)
+	if err != nil {
+		http.Redirect(w, r, "/?error="+url.QueryEscape(T(lang, "dash.err_unlock")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "dash.flash_unlocked")), http.StatusSeeOther)
+}
+
+// --- Profiles CRUD ---
+
+type dayFormRow struct {
+	Key       string
+	Label     string
+	LimitStr  string
+	WindowStr string
+}
+
+func buildDayFormRows(lang string, p Profile) []dayFormRow {
+	rows := make([]dayFormRow, 0, len(policy.WeekdayKeys))
+	for _, k := range policy.WeekdayKeys {
+		limitStr := ""
+		if v, ok := p.DailyLimitsMin[k]; ok {
+			limitStr = strconv.Itoa(v)
+		}
+		spans, hasWin := p.Windows[k]
+		rows = append(rows, dayFormRow{
+			Key:       k,
+			Label:     weekdayLabel(lang, k),
+			LimitStr:  limitStr,
+			WindowStr: policy.FormatWindowsInput(spans, hasWin),
+		})
+	}
+	return rows
+}
+
+func defaultNewProfile() Profile {
+	return Profile{
+		GraceMinutes: 2,
+		DailyLimitsMin: map[string]int{
+			"mon": 60, "tue": 60, "wed": 60, "thu": 60, "fri": 90, "sat": 120, "sun": 120,
+		},
+		Windows: map[string][][2]string{
+			"mon": {{"15:00", "19:30"}},
+			"tue": {{"15:00", "19:30"}},
+			"wed": {{"15:00", "19:30"}},
+			"thu": {{"15:00", "19:30"}},
+			"fri": {{"14:00", "20:30"}},
+			"sat": {{"09:00", "20:30"}},
+			"sun": {{"09:00", "19:30"}},
+		},
+	}
+}
+
+func (s *Server) handleProfileNewGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	p := defaultNewProfile()
+	s.renderPage(w, "profile_form.html", http.StatusOK, struct {
+		basePageData
+		IsNew    bool
+		Profile  Profile
+		Days     []dayFormRow
+		Mappings []ClientMapping
+	}{
+		basePageData: newBasePage(r, ws, T(lang, "profile.title_new"), "dashboard", "", ""),
+		IsNew:        true,
+		Profile:      p,
+		Days:         buildDayFormRows(lang, p),
+	})
+}
+
+func (s *Server) handleProfileEditGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	p, err := s.store.GetProfile(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	clients, _ := s.store.ListClients()
+	var mappings []ClientMapping
+	for _, c := range clients {
+		for _, m := range c.Mappings {
+			if m.ProfileID == p.ID {
+				mappings = append(mappings, m)
+			}
+		}
+	}
+	s.renderPage(w, "profile_form.html", http.StatusOK, struct {
+		basePageData
+		IsNew    bool
+		Profile  Profile
+		Days     []dayFormRow
+		Mappings []ClientMapping
+	}{
+		basePageData: newBasePage(r, ws, T(lang, "profile.title_edit", p.Name), "dashboard", r.URL.Query().Get("flash"), ""),
+		IsNew:        false,
+		Profile:      *p,
+		Days:         buildDayFormRows(lang, *p),
+		Mappings:     mappings,
+	})
+}
+
+func parseProfileForm(lang string, r *http.Request, existingID string) (Profile, error) {
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		if lang == "en" {
+			return Profile{}, errors.New("Name must not be empty")
+		}
+		return Profile{}, errors.New("Name darf nicht leer sein")
+	}
+	grace, err := strconv.Atoi(strings.TrimSpace(r.FormValue("grace_minutes")))
+	if err != nil || grace < 0 || grace > 30 {
+		if lang == "en" {
+			return Profile{}, errors.New("Grace period must be between 0 and 30 minutes")
+		}
+		return Profile{}, errors.New("Karenzzeit muss zwischen 0 und 30 Minuten liegen")
+	}
+
+	limits := map[string]int{}
+	windows := map[string][][2]string{}
+	for _, k := range policy.WeekdayKeys {
+		rawLim := strings.TrimSpace(r.FormValue("limit_" + k))
+		if rawLim != "" {
+			v, err := strconv.Atoi(rawLim)
+			if err != nil || v < 0 || v > 1440 {
+				if lang == "en" {
+					return Profile{}, fmt.Errorf("%s: daily limit must be between 0 and 1440 minutes", weekdayLabel(lang, k))
+				}
+				return Profile{}, fmt.Errorf("%s: Tageslimit muss zwischen 0 und 1440 Minuten liegen", weekdayLabel(lang, k))
+			}
+			limits[k] = v
+		}
+		spans, present, err := policy.ParseWindowsInput(r.FormValue("window_" + k))
+		if err != nil {
+			return Profile{}, fmt.Errorf("%s: %w", weekdayLabel(lang, k), err)
+		}
+		if present {
+			windows[k] = spans
+		}
+	}
+
+	id := existingID
+	if id == "" {
+		id = MakeSlug(name)
+	}
+	return Profile{
+		ID:             id,
+		Name:           name,
+		GraceMinutes:   grace,
+		DailyLimitsMin: limits,
+		Windows:        windows,
+	}, nil
+}
+
+func (s *Server) handleProfileSavePost(isNew bool) func(http.ResponseWriter, *http.Request, *WebSession) {
+	return func(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+		lang := detectLang(r)
+		existingID := ""
+		if !isNew {
+			existingID = r.PathValue("id")
+		}
+		p, err := parseProfileForm(lang, r, existingID)
+		if err != nil {
+			s.renderPage(w, "profile_form.html", http.StatusBadRequest, struct {
+				basePageData
+				IsNew    bool
+				Profile  Profile
+				Days     []dayFormRow
+				Mappings []ClientMapping
+			}{
+				basePageData: newBasePage(r, ws, T(lang, "profile.title_new"), "dashboard", "", err.Error()),
+				IsNew:        isNew,
+				Profile:      p,
+				Days:         buildDayFormRows(lang, p),
+			})
+			return
+		}
+
+		ver, err := s.store.SaveProfile(p, isNew)
+		if err != nil {
+			msg := err.Error()
+			if errors.Is(err, ErrAlreadyExists) {
+				msg = T(lang, "profile.err_exists")
+			}
+			s.renderPage(w, "profile_form.html", http.StatusBadRequest, struct {
+				basePageData
+				IsNew    bool
+				Profile  Profile
+				Days     []dayFormRow
+				Mappings []ClientMapping
+			}{
+				basePageData: newBasePage(r, ws, T(lang, "profile.title_new"), "dashboard", "", msg),
+				IsNew:        isNew,
+				Profile:      p,
+				Days:         buildDayFormRows(lang, p),
+			})
+			return
+		}
+		s.broker.NotifyPolicyChanged(ver)
+		http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "profile.flash_saved")), http.StatusSeeOther)
+	}
+}
+
+func (s *Server) handleProfileDeletePost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	ver, err := s.store.DeleteProfile(id)
+	if err != nil {
+		http.Redirect(w, r, "/?error="+url.QueryEscape(T(lang, "profile.err_delete")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/?flash="+url.QueryEscape(T(lang, "profile.flash_deleted")), http.StatusSeeOther)
+}
+
+// --- Clients ---
+
+type clientView struct {
+	ID            string
+	Name          string
+	LastSeenLabel string
+	Online        bool
+	Mappings      []ClientMapping
+}
+
+func (s *Server) renderClientsPage(w http.ResponseWriter, r *http.Request, ws *WebSession, flash, errMsg, newToken, newTokenClient string) {
+	lang := detectLang(r)
+	clients, err := s.store.ListClients()
+	if err != nil {
+		http.Error(w, "Failed to load clients", http.StatusInternalServerError)
+		return
+	}
+	profiles, _ := s.store.ListProfiles()
+	now := s.now()
+	onlineCutoff := now.UTC().Add(-90 * time.Second)
+
+	views := make([]clientView, 0, len(clients))
+	for _, c := range clients {
+		lastSeenLabel := T(lang, "common.never")
+		online := false
+		if c.LastSeen != nil {
+			lastSeenLabel = formatDateTimeLocalized(lang, c.LastSeen.In(s.loc))
+			online = c.LastSeen.After(onlineCutoff)
+		}
+		views = append(views, clientView{
+			ID:            c.ID,
+			Name:          c.Name,
+			LastSeenLabel: lastSeenLabel,
+			Online:        online,
+			Mappings:      c.Mappings,
+		})
+	}
+
+	s.renderPage(w, "clients.html", http.StatusOK, struct {
+		basePageData
+		Clients        []clientView
+		Profiles       []Profile
+		NewToken       string
+		NewTokenClient string
+	}{
+		basePageData:   newBasePage(r, ws, T(lang, "clients.title"), "clients", flash, errMsg),
+		Clients:        views,
+		Profiles:       profiles,
+		NewToken:       newToken,
+		NewTokenClient: newTokenClient,
+	})
+}
+
+func (s *Server) handleClientsGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	s.renderClientsPage(w, r, ws, r.URL.Query().Get("flash"), r.URL.Query().Get("error"), "", "")
+}
+
+func (s *Server) handleClientNewPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	name := strings.TrimSpace(r.FormValue("name"))
+	c, rawToken, err := s.store.CreateClient(name)
+	if err != nil {
+		s.renderClientsPage(w, r, ws, "", err.Error(), "", "")
+		return
+	}
+	s.renderClientsPage(w, r, ws, T(lang, "clients.flash_created"), "", rawToken, c.Name)
+}
+
+func (s *Server) handleClientRotatePost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	rawToken, err := s.store.RotateClientToken(id)
+	if err != nil {
+		s.renderClientsPage(w, r, ws, "", T(lang, "clients.err_rotate"), "", "")
+		return
+	}
+	s.renderClientsPage(w, r, ws, T(lang, "clients.flash_rotated"), "", rawToken, id)
+}
+
+func (s *Server) handleClientDeletePost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	ver, err := s.store.DeleteClient(id)
+	if err != nil {
+		http.Redirect(w, r, "/clients?error="+url.QueryEscape(T(lang, "clients.err_delete")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/clients?flash="+url.QueryEscape(T(lang, "clients.flash_deleted")), http.StatusSeeOther)
+}
+
+func (s *Server) handleClientMapPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	linuxUser := strings.TrimSpace(r.FormValue("linux_username"))
+	profileID := strings.TrimSpace(r.FormValue("profile_id"))
+	ver, err := s.store.UpsertClientMapping(id, linuxUser, profileID)
+	if err != nil {
+		http.Redirect(w, r, "/clients?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/clients?flash="+url.QueryEscape(T(lang, "clients.flash_mapped")), http.StatusSeeOther)
+}
+
+func (s *Server) handleClientUnmapPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	linuxUser := strings.TrimSpace(r.FormValue("linux_username"))
+	ver, err := s.store.DeleteClientMapping(id, linuxUser)
+	if err != nil {
+		http.Redirect(w, r, "/clients?error="+url.QueryEscape(T(lang, "clients.err_unmap")), http.StatusSeeOther)
+		return
+	}
+	s.broker.NotifyPolicyChanged(ver)
+	http.Redirect(w, r, "/clients?flash="+url.QueryEscape(T(lang, "clients.flash_unmapped")), http.StatusSeeOther)
+}
+
+// --- Settings ---
+
+type apiTokenView struct {
+	ID            string
+	Name          string
+	LastSeenLabel string
+}
+
+func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *WebSession, flash, errMsg, newToken, newTokenName string) {
+	lang := detectLang(r)
+	ver, _ := s.store.PolicyVersion()
+	tokens, _ := s.store.ListAPITokens()
+	views := make([]apiTokenView, 0, len(tokens))
+	for _, t := range tokens {
+		lastSeen := T(lang, "common.never")
+		if t.LastSeen != nil {
+			lastSeen = formatDateTimeLocalized(lang, t.LastSeen.In(s.loc))
+		}
+		views = append(views, apiTokenView{
+			ID:            t.ID,
+			Name:          t.Name,
+			LastSeenLabel: lastSeen,
+		})
+	}
+	s.renderPage(w, "settings.html", http.StatusOK, struct {
+		basePageData
+		Timezone        string
+		PolicyVersion   int64
+		SSEClients      int
+		APITokens       []apiTokenView
+		NewAPIToken     string
+		NewAPITokenName string
+	}{
+		basePageData:    newBasePage(r, ws, T(lang, "settings.title"), "settings", flash, errMsg),
+		Timezone:        s.loc.String(),
+		PolicyVersion:   ver,
+		SSEClients:      s.broker.SubscriberCount(),
+		APITokens:       views,
+		NewAPIToken:     newToken,
+		NewAPITokenName: newTokenName,
+	})
+}
+
+func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	s.renderSettingsPage(w, r, ws, r.URL.Query().Get("flash"), r.URL.Query().Get("error"), "", "")
+}
+
+func (s *Server) handleSettingsTokenNewPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	name := strings.TrimSpace(r.FormValue("name"))
+	tok, raw, err := s.store.CreateAPIToken(name)
+	if err != nil {
+		s.renderSettingsPage(w, r, ws, "", err.Error(), "", "")
+		return
+	}
+	s.renderSettingsPage(w, r, ws, T(lang, "settings.api_flash_created"), "", raw, tok.Name)
+}
+
+func (s *Server) handleSettingsTokenDeletePost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	id := r.PathValue("id")
+	if err := s.store.DeleteAPIToken(id); err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.api_err_revoke")), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.api_flash_revoked")), http.StatusSeeOther)
+}
+
+func (s *Server) handleSettingsPasswordPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	cur := r.FormValue("current_password")
+	next := r.FormValue("new_password")
+	confirm := r.FormValue("confirm_password")
+
+	admin, err := s.store.GetAdminByID(ws.AdminID)
+	if err != nil || !VerifyPassword(cur, admin.PasswordHash) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.pw_err_wrong")), http.StatusSeeOther)
+		return
+	}
+	if len(next) < 8 {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.pw_err_len")), http.StatusSeeOther)
+		return
+	}
+	if next != confirm {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.pw_err_match")), http.StatusSeeOther)
+		return
+	}
+	hash, err := HashPassword(next)
+	if err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.pw_err_len")), http.StatusSeeOther)
+		return
+	}
+	if err := s.store.UpdateAdminPassword(ws.AdminID, hash, ws.TokenHash); err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.pw_err_save")), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.pw_flash_saved")), http.StatusSeeOther)
+}

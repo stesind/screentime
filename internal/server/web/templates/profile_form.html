@@ -1,0 +1,80 @@
+{{define "content"}}
+<div class="page-header">
+  <h1>{{if .IsNew}}{{.T "profile.heading_new"}}{{else}}{{.T "profile.heading_edit" .Profile.Name}}{{end}}</h1>
+  <a href="/" class="btn btn-auto btn-sm">{{.T "common.back"}}</a>
+</div>
+
+<div class="card">
+  <form method="post" action="{{if .IsNew}}/profiles/new{{else}}/profiles/{{.Profile.ID}}{{end}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="form-group">
+      <label for="name">{{.T "profile.name"}}</label>
+      <input id="name" name="name" type="text" required value="{{.Profile.Name}}" placeholder="{{.T "profile.name_placeholder"}}">
+    </div>
+
+    <div class="form-group">
+      <label for="grace_minutes">{{.T "profile.grace"}}</label>
+      <input id="grace_minutes" name="grace_minutes" type="number" min="0" max="30" required value="{{.Profile.GraceMinutes}}">
+    </div>
+
+    <h2>{{.T "profile.schedule_heading"}}</h2>
+    <p class="muted">
+      <strong>{{.T "profile.hint_limit_label"}}</strong> {{.T "profile.hint_limit"}}<br>
+      <strong>{{.T "profile.hint_win_label"}}</strong> {{.T "profile.hint_win"}}
+    </p>
+
+    <table class="schedule-table">
+      <thead>
+        <tr>
+          <th style="width:120px">{{.T "profile.col_day"}}</th>
+          <th style="width:160px">{{.T "profile.col_limit"}}</th>
+          <th>{{.T "profile.col_windows"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Days}}
+        <tr>
+          <td><strong>{{.Label}}</strong></td>
+          <td>
+            <input type="number" name="limit_{{.Key}}" min="0" max="1440" value="{{.LimitStr}}" placeholder="{{$.T "profile.ph_unlimited"}}">
+          </td>
+          <td>
+            <input type="text" name="window_{{.Key}}" value="{{.WindowStr}}" placeholder="{{$.T "profile.ph_window"}}">
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+
+    <div class="actions-row" style="margin-top:1.25rem">
+      <button type="submit" class="btn btn-primary btn-auto">{{.T "common.save"}}</button>
+    </div>
+  </form>
+</div>
+
+{{if not .IsNew}}
+<div class="card">
+  <h2>{{.T "profile.mapped_heading"}}</h2>
+  {{if .Mappings}}
+  <div class="pc-chips" style="margin-bottom:0.85rem">
+    {{range .Mappings}}
+    <span class="chip">{{.ClientName}}: <strong>{{.LinuxUsername}}</strong></span>
+    {{end}}
+  </div>
+  {{else}}
+  <p class="muted">{{.T "profile.mapped_empty"}}</p>
+  {{end}}
+  <a href="/clients" class="btn btn-sm btn-auto">{{.T "profile.manage_clients"}}</a>
+</div>
+
+<div class="card">
+  <h2>{{.T "profile.delete_heading"}}</h2>
+  <p class="muted">{{.T "profile.delete_desc"}}</p>
+  <form method="post" action="/profiles/{{.Profile.ID}}/delete" onsubmit="return confirm('{{.T "profile.delete_confirm"}}');">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button type="submit" class="btn btn-danger btn-auto">{{.T "profile.delete_btn"}}</button>
+  </form>
+</div>
+{{end}}
+{{end}}

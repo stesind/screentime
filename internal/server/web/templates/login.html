@@ -1,0 +1,20 @@
+{{define "content"}}
+<div class="auth-wrap">
+  <div class="card">
+    <div class="card-head">
+      <h1 class="card-title">{{.T "login.heading"}}</h1>
+    </div>
+    <form method="post" action="/login">
+      <div class="form-group">
+        <label for="username">{{.T "login.username"}}</label>
+        <input id="username" name="username" type="text" required autocomplete="username" autofocus value="{{.FormUsername}}">
+      </div>
+      <div class="form-group">
+        <label for="password">{{.T "login.password"}}</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn btn-primary">{{.T "login.submit"}}</button>
+    </form>
+  </div>
+</div>
+{{end}}

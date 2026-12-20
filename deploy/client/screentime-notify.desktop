@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=ScreenTime Benachrichtigungen
+Comment=Zeigt Warnungen zur verbleibenden Bildschirmzeit an
+Exec=/usr/local/bin/screentime-notify
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

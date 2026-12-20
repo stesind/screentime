@@ -1,0 +1,147 @@
+# Home Assistant Integration fuer ScreenTime (ADR 0007)
+#
+# Einrichtung:
+# 1. In ScreenTime unter "Einstellungen -> API-Tokens" einen Token "Home Assistant" anlegen.
+# 2. In Home Assistants secrets.yaml eintragen:
+#      screentime_auth_header: "Bearer <DEIN-API-TOKEN>"
+# 3. Diese Datei als Package einbinden (z. B. packages/screentime.yaml) oder die
+#    Abschnitte in deine configuration.yaml uebernehmen und die Profil-ID ("lisa") anpassen.
+
+rest:
+  - resource: "https://screentime.example.com/api/v1/admin/profiles"
+    scan_interval: 30
+    headers:
+      Authorization: !secret screentime_auth_header
+      Accept: "application/json"
+    sensor:
+      - name: "ScreenTime Lisa Restzeit"
+        unique_id: screentime_lisa_remaining_min
+        value_template: "{{ value_json.profiles.lisa.remaining_min }}"
+        unit_of_measurement: "min"
+        icon: mdi:timer-sand
+        json_attributes_path: "$.profiles.lisa"
+        json_attributes:
+          - status
+          - reason
+          - used_min
+          - daily_limit_min
+          - bonus_min_today
+          - manually_locked
+          - locked_until
+          - active_clients
+          - online_clients
+          - next_window_start
+
+      - name: "ScreenTime Lisa Verbraucht"
+        unique_id: screentime_lisa_used_min
+        value_template: "{{ value_json.profiles.lisa.used_min }}"
+        unit_of_measurement: "min"
+        state_class: total_increasing
+        icon: mdi:clock-outline
+
+      - name: "ScreenTime Lisa Status"
+        unique_id: screentime_lisa_status
+        value_template: "{{ value_json.profiles.lisa.status }}"
+        icon: mdi:desktop-classic
+
+    binary_sensor:
+      - name: "ScreenTime Lisa Aktiv"
+        unique_id: screentime_lisa_active
+        value_template: "{{ value_json.profiles.lisa.active }}"
+        device_class: running
+
+      - name: "ScreenTime Lisa Gesperrt"
+        unique_id: screentime_lisa_locked
+        value_template: "{{ not value_json.profiles.lisa.allowed }}"
+        device_class: lock
+
+rest_command:
+  screentime_add_bonus:
+    url: "https://screentime.example.com/api/v1/admin/profiles/{{ profile }}/bonus"
+    method: POST
+    headers:
+      Authorization: !secret screentime_auth_header
+      Content-Type: "application/json"
+    payload: '{"delta_min": {{ delta_min | int }}}'
+
+  # Idempotentes Setzen des Tagesbonus (ideal fuer Kopplung mit Google Family Link):
+  screentime_set_bonus:
+    url: "https://screentime.example.com/api/v1/admin/profiles/{{ profile }}/bonus"
+    method: POST
+    headers:
+      Authorization: !secret screentime_auth_header
+      Content-Type: "application/json"
+    payload: '{"set_min": {{ set_min | int }}}'
+
+  screentime_lock:
+    url: "https://screentime.example.com/api/v1/admin/profiles/{{ profile }}/lock"
+    method: POST
+    headers:
+      Authorization: !secret screentime_auth_header
+      Content-Type: "application/json"
+    payload: '{"minutes": {{ minutes | default(0) | int }}}'
+
+  screentime_unlock:
+    url: "https://screentime.example.com/api/v1/admin/profiles/{{ profile }}/unlock"
+    method: POST
+    headers:
+      Authorization: !secret screentime_auth_header
+      Content-Type: "application/json"
+    payload: '{}'
+
+# ---------------------------------------------------------------------------
+# Beispiel-Skripte fuer einfache Dashboard-Buttons (+15m / +30m / Sperren / Entsperren):
+# ---------------------------------------------------------------------------
+script:
+  screentime_lisa_plus_15:
+    alias: "Lisa +15 Min Bildschirmzeit"
+    icon: mdi:clock-plus-outline
+    sequence:
+      - action: rest_command.screentime_add_bonus
+        data:
+          profile: lisa
+          delta_min: 15
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.screentime_lisa_restzeit
+
+  screentime_lisa_lock:
+    alias: "Lisa PC sofort sperren"
+    icon: mdi:lock
+    sequence:
+      - action: rest_command.screentime_lock
+        data:
+          profile: lisa
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.screentime_lisa_restzeit
+
+  screentime_lisa_unlock:
+    alias: "Lisa PC entsperren"
+    icon: mdi:lock-open-variant
+    sequence:
+      - action: rest_command.screentime_unlock
+        data:
+          profile: lisa
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.screentime_lisa_restzeit
+
+# ---------------------------------------------------------------------------
+# Optionales Beispiel: Kopplung mit Google Family Link (z. B. via HACS)
+# Zieht die heutige Android-Bildschirmzeit (in Minuten) idempotent vom
+# Linux-Tageslimit ab, sodass beide Geraete ein gemeinsames Budget teilen:
+# ---------------------------------------------------------------------------
+# automation:
+#   - alias: "ScreenTime: Android Family Link Zeit auf Linux anrechnen"
+#     trigger:
+#       - platform: state
+#         entity_id: sensor.family_link_lisa_screen_time_today
+#     condition:
+#       - condition: template
+#         value_template: "{{ states('sensor.family_link_lisa_screen_time_today') | is_number }}"
+#     action:
+#       - action: rest_command.screentime_set_bonus
+#         data:
+#           profile: lisa
+#           set_min: "{{ -(states('sensor.family_link_lisa_screen_time_today') | int) }}"

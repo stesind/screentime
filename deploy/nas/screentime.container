@@ -1,0 +1,40 @@
+[Unit]
+Description=ScreenTime Server (Bildschirmzeit-Steuerung & PWA)
+After=network-online.target
+
+[Container]
+ContainerName=screentime
+Image=localhost/screentime-server:latest
+
+# Non-Root im Container (UID 65532 wie distroless:nonroot), aber direkt auf den
+# lokalen Host-Benutzer gemappt -> SQLite-DB gehoert direkt dem Host-Benutzer (einfaches Backup).
+User=65532
+Group=65532
+UserNS=keep-id:uid=65532,gid=65532
+
+# Härtung (ADR 0005)
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
+NoNewPrivileges=true
+
+# Verbindung zum bestehenden Traefik-Netzwerk
+Network=proxy.network
+
+# Konfiguration & Daten unter ~/containers/screentime
+EnvironmentFile=%h/containers/screentime/.env
+Volume=%h/containers/screentime/data:/data:Z
+
+# Eingebauter Healthcheck ohne Shell/curl im Distroless-Image
+HealthCmd=/screentime-server -healthcheck
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=3
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

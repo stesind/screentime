@@ -1,0 +1,88 @@
+{{define "content"}}
+<div class="page-header">
+  <div>
+    <h1>{{.T "dash.heading"}}</h1>
+    <div class="muted">{{.TodayLabel}} · {{.AsOfLabel}}</div>
+  </div>
+  <a href="/profiles/new" class="btn btn-primary btn-auto">{{.T "dash.add_child"}}</a>
+</div>
+
+{{if not .Cards}}
+<div class="card">
+  <h2>{{.T "dash.empty_title"}}</h2>
+  <p class="muted">{{.T "dash.empty_desc"}}</p>
+  <a href="/profiles/new" class="btn btn-primary btn-auto">{{.T "dash.empty_cta"}}</a>
+</div>
+{{else}}
+<div class="grid">
+  {{range .Cards}}
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">{{.Name}}</h2>
+        <div class="muted">{{.Subtitle}}</div>
+      </div>
+      <span class="badge {{.BadgeClass}}">{{.StatusLabel}}</span>
+    </div>
+
+    <div class="remaining-big">{{.RemainingText}}</div>
+
+    {{if .HasDailyLimit}}
+    <div class="progress-wrap">
+      <div class="progress-bar">
+        <div class="progress-fill {{.ProgressClass}}" style="width: {{.ProgressPct}}%"></div>
+      </div>
+      <div class="stats-row muted">
+        <span>{{.UsedLabel}}</span>
+        <span>{{.LimitLabel}}{{if ne .BonusText ""}} ({{.BonusText}}){{end}}</span>
+      </div>
+    </div>
+    {{else}}
+    <div class="muted">{{.NoDailyLimitLabel}}</div>
+    {{end}}
+
+    {{if .Chips}}
+    <div class="pc-chips">
+      {{range .Chips}}
+      <span class="chip {{if .Online}}online{{end}}">{{.Label}}</span>
+      {{end}}
+    </div>
+    {{end}}
+
+    <div class="actions-grid">
+      <form method="post" action="/profiles/{{.ID}}/bonus">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="delta_min" value="15">
+        <button type="submit" class="btn btn-primary">{{$.T "dash.btn_plus15"}}</button>
+      </form>
+      <form method="post" action="/profiles/{{.ID}}/bonus">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="delta_min" value="30">
+        <button type="submit" class="btn btn-primary">{{$.T "dash.btn_plus30"}}</button>
+      </form>
+      <form method="post" action="/profiles/{{.ID}}/bonus">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="delta_min" value="-15">
+        <button type="submit" class="btn">{{$.T "dash.btn_minus15"}}</button>
+      </form>
+    </div>
+
+    <div class="actions-row">
+      {{if .IsManuallyLocked}}
+      <form method="post" action="/profiles/{{.ID}}/unlock">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button type="submit" class="btn btn-success">{{$.T "dash.btn_unlock"}}</button>
+      </form>
+      {{else}}
+      <form method="post" action="/profiles/{{.ID}}/lock">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button type="submit" class="btn btn-danger">{{$.T "dash.btn_lock"}}</button>
+      </form>
+      {{end}}
+      <a href="/profiles/{{.ID}}" class="btn" style="flex:0 0 auto;width:auto">{{$.T "dash.btn_schedule"}}</a>
+    </div>
+  </section>
+  {{end}}
+</div>
+{{end}}
+{{end}}

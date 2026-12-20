@@ -1,0 +1,9 @@
+// Erlaubt ausschliesslich dem unprivilegierten Dienstkonto _screentime,
+// grafische Sitzungen ueber systemd-logind zu sperren, entsperren und zu beenden (ADR 0003).
+polkit.addRule(function(action, subject) {
+    if (subject.user === "_screentime" &&
+        (action.id === "org.freedesktop.login1.lock-sessions" ||
+         action.id === "org.freedesktop.login1.manage")) {
+        return polkit.Result.YES;
+    }
+});

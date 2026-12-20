@@ -1,0 +1,76 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
+  <title>{{.Title}} · ScreenTime</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <script>
+    (function(){
+      try {
+        var t = localStorage.getItem('screentime_theme');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.dataset.theme = t;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  {{if .User}}
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <img src="/static/icon.svg" alt="">
+        <span>ScreenTime</span>
+      </a>
+      <nav class="nav">
+        <a href="/" class="{{if eq .ActiveNav "dashboard"}}active{{end}}">{{.T "nav.dashboard"}}</a>
+        <a href="/clients" class="{{if eq .ActiveNav "clients"}}active{{end}}">{{.T "nav.clients"}}</a>
+        <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{.T "nav.settings"}}</a>
+        <button type="button" class="theme-toggle" data-theme-toggle
+                title="{{.T "theme.title"}}"
+                data-label-auto="{{.T "theme.auto"}}"
+                data-label-light="{{.T "theme.light"}}"
+                data-label-dark="{{.T "theme.dark"}}">◐ {{.T "theme.auto"}}</button>
+        <form method="post" action="/logout" style="display:inline;margin:0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="nav-link">{{.T "nav.logout"}}</button>
+        </form>
+      </nav>
+    </div>
+  </header>
+  {{end}}
+
+  <main class="container">
+    {{if .Flash}}
+    <div class="alert alert-success">{{.Flash}}</div>
+    {{end}}
+    {{if .Error}}
+    <div class="alert alert-error">{{.Error}}</div>
+    {{end}}
+
+    {{block "content" .}}{{end}}
+  </main>
+  <footer class="footer">
+    <a href="/legal">{{.T "footer.legal"}}</a>
+    <span class="muted"> · </span>
+    <a href="/lang/de?next={{.CurrentPath}}" class="{{if eq .Lang "de"}}lang-active{{end}}">DE</a>
+    <span class="muted">/</span>
+    <a href="/lang/en?next={{.CurrentPath}}" class="{{if eq .Lang "en"}}lang-active{{end}}">EN</a>
+    {{if not .User}}
+    <span class="muted"> · </span>
+    <button type="button" class="theme-toggle" data-theme-toggle
+            title="{{.T "theme.title"}}"
+            data-label-auto="{{.T "theme.auto"}}"
+            data-label-light="{{.T "theme.light"}}"
+            data-label-dark="{{.T "theme.dark"}}">◐ {{.T "theme.auto"}}</button>
+    {{end}}
+  </footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>{{end}}

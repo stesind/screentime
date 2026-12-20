@@ -1,0 +1,21 @@
+http:
+  routers:
+    screentime:
+      rule: "Host(`screentime.example.com`)"
+      entryPoints:
+        - websecure
+      service: screentime
+      tls: {}
+
+  services:
+    screentime:
+      loadBalancer:
+        healthCheck:
+          path: "/healthz"
+          interval: "15s"
+          timeout: "5s"
+        # SSE-Events (Bonuszeit / Sofortsperre) sofort ohne Pufferung durchreichen:
+        responseForwarding:
+          flushInterval: "100ms"
+        servers:
+          - url: "http://screentime:8080"
