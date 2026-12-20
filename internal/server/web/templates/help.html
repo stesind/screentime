@@ -1,0 +1,122 @@
+{{define "content"}}
+<div class="page-header">
+  <h1>{{.T "help.heading"}}</h1>
+  {{if .User}}
+  <a href="/" class="btn btn-auto btn-sm">{{.T "common.back_overview"}}</a>
+  {{else}}
+  <a href="/login" class="btn btn-auto btn-sm">{{.T "common.back_login"}}</a>
+  {{end}}
+</div>
+
+{{if eq .Lang "en"}}
+<section class="card">
+  <h2>1. Quick Start</h2>
+  <ol>
+    <li><strong>Create a child profile:</strong> Under <a href="/">Overview</a>, click <em>+ Add child</em> and configure daily limits and allowed time windows per weekday (empty = unlimited, <code>0</code> or <code>-</code> = day blocked).</li>
+    <li><strong>Add a computer &amp; copy token:</strong> Under <a href="/clients">Computers</a>, create an entry for each Linux PC, copy the one-time Bearer token, and assign the child's Linux username to their profile.</li>
+    <li><strong>Install the Linux agent:</strong> Deploy <code>screentime-agent</code> on each child computer (Arch Linux, CachyOS, or Ubuntu) as shown below.</li>
+    <li><strong>Install as Android app (PWA):</strong> Open <code>{{.ServerOrigin}}</code> in Chrome or Firefox on your phone and choose <em>Install app</em> / <em>Add to Home screen</em>.</li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>2. Linux Client Setup (Arch, CachyOS &amp; Ubuntu)</h2>
+  <p class="muted">The agent runs as unprivileged user <code>_screentime</code> (no <code>root</code> network daemon), enforces limits 100% offline via <code>loginctl</code> + Polkit, and never locks accounts with <code>UID &lt; 1000</code> or members of <code>sudo</code>/<code>wheel</code>/<code>admin</code>.</p>
+
+  <h3>Option A: Remote install via SSH (recommended)</h3>
+  <div class="code-box" id="help-ssh-cmd">./deploy/client/deploy-remote.sh admin@kids-pc.local \
+  --server-url {{.ServerOrigin}} \
+  --users lisa \
+  --enable-pam</div>
+  <div class="actions-row" style="margin-bottom:1rem">
+    <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Copy command</button>
+  </div>
+
+  <h3>Option B: Local install on the computer</h3>
+  <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent
+sudo nano /etc/screentime/agent.toml    # set server_url &amp; managed_users
+sudo sh -c 'printf "%s\n" "CLIENT-TOKEN" &gt; /etc/screentime/token'
+sudo chown _screentime:_screentime /etc/screentime/token &amp;&amp; sudo chmod 600 /etc/screentime/token
+sudo systemctl enable --now screentime-agent.service</div>
+
+  <h3 style="margin-top:1rem">Fail-Open PAM Login Blocker (optional, recommended)</h3>
+  <p class="muted">Prevents repeated re-logins once time is up (always fails open if the agent is stopped or for admin accounts):</p>
+  <ul>
+    <li><strong>Arch / CachyOS</strong> (<code>/etc/pam.d/system-login</code>) or <strong>Ubuntu</strong> (<code>/etc/pam.d/common-account</code>):
+      <div class="code-box" style="margin-top:0.35rem">account required pam_exec.so quiet /usr/local/libexec/screentime-pam-check</div>
+    </li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>3. Home Assistant &amp; REST API</h2>
+  <p class="muted">Create a dedicated API token under <a href="/settings">Settings → API Tokens</a> and use the template <code>deploy/homeassistant/screentime.yaml</code> from the repository.</p>
+  <div class="code-box">GET  {{.ServerOrigin}}/api/v1/admin/profiles
+GET  {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/bonus   {"delta_min": 15}  or  {"set_min": -20}
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/lock    {"minutes": 60}    (0 = until end of day)
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
+  <p class="muted" style="margin-top:0.65rem">Tip: <code>set_min</code> is idempotent and ideal for coupling Android screen time (e.g. via a Home Assistant Family Link integration) with the Linux daily budget.</p>
+</section>
+
+<section class="card">
+  <h2>4. Source Code &amp; Documentation</h2>
+  <p class="muted">Full documentation, ADRs, Quadlet &amp; client scripts: <a href="https://github.com/stesind/screentime" target="_blank" rel="noopener noreferrer">github.com/stesind/screentime</a></p>
+</section>
+{{else}}
+<section class="card">
+  <h2>1. Schnellstart</h2>
+  <ol>
+    <li><strong>Kind-Profil anlegen:</strong> Auf der <a href="/">Übersicht</a> auf <em>+ Kind anlegen</em> klicken und Tageslimits sowie erlaubte Zeitfenster pro Wochentag festlegen (leer = unbegrenzt, <code>0</code> oder <code>-</code> = Tag gesperrt).</li>
+    <li><strong>Rechner anlegen &amp; Token kopieren:</strong> Unter <a href="/clients">Rechner</a> jeden Kinder-PC anlegen, den einmalig angezeigten Bearer-Token kopieren und den Linux-Benutzernamen dem Kind-Profil zuordnen.</li>
+    <li><strong>Client-Agent installieren:</strong> Den Dienst <code>screentime-agent</code> wie unten beschrieben auf dem Kinderrechner (Arch Linux, CachyOS oder Ubuntu) einrichten.</li>
+    <li><strong>Als Android-App (PWA) nutzen:</strong> <code>{{.ServerOrigin}}</code> im Android-Browser öffnen und <em>App installieren</em> bzw. <em>Zum Startbildschirm hinzufügen</em> wählen.</li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>2. Kinderrechner einrichten (Arch, CachyOS &amp; Ubuntu)</h2>
+  <p class="muted">Der Agent läuft unprivilegiert als <code>_screentime</code> (kein <code>root</code>-Netzwerkdienst), setzt Limits 100 % offline über <code>loginctl</code> + Polkit durch und sperrt niemals Konten mit <code>UID &lt; 1000</code> oder Mitglieder von <code>sudo</code>/<code>wheel</code>/<code>admin</code>.</p>
+
+  <h3>Option A: Remote-Installation per SSH (empfohlen)</h3>
+  <div class="code-box" id="help-ssh-cmd">./deploy/client/deploy-remote.sh admin@kids-pc.local \
+  --server-url {{.ServerOrigin}} \
+  --users lisa \
+  --enable-pam</div>
+  <div class="actions-row" style="margin-bottom:1rem">
+    <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Befehl kopieren</button>
+  </div>
+
+  <h3>Option B: Lokale Installation auf dem Kinderrechner</h3>
+  <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent
+sudo nano /etc/screentime/agent.toml    # server_url &amp; managed_users eintragen
+sudo sh -c 'printf "%s\n" "CLIENT-TOKEN" &gt; /etc/screentime/token'
+sudo chown _screentime:_screentime /etc/screentime/token &amp;&amp; sudo chmod 600 /etc/screentime/token
+sudo systemctl enable --now screentime-agent.service</div>
+
+  <h3 style="margin-top:1rem">Fail-Open PAM-Login-Blocker (optional, empfohlen)</h3>
+  <p class="muted">Verhindert erneute Anmeldungen nach Zeitablauf (arbeitet Fail-Open bei gestopptem Agent und ignoriert Admin-Konten):</p>
+  <ul>
+    <li><strong>Arch / CachyOS</strong> (<code>/etc/pam.d/system-login</code>) bzw. <strong>Ubuntu</strong> (<code>/etc/pam.d/common-account</code>):
+      <div class="code-box" style="margin-top:0.35rem">account required pam_exec.so quiet /usr/local/libexec/screentime-pam-check</div>
+    </li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>3. Home Assistant &amp; REST-API</h2>
+  <p class="muted">Lege unter <a href="/settings">Einstellungen → API-Tokens</a> einen separaten Token an und nutze die Vorlage <code>deploy/homeassistant/screentime.yaml</code> aus dem Repository.</p>
+  <div class="code-box">GET  {{.ServerOrigin}}/api/v1/admin/profiles
+GET  {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/bonus   {"delta_min": 15}  oder  {"set_min": -20}
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/lock    {"minutes": 60}    (0 = bis Tagesende)
+POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
+  <p class="muted" style="margin-top:0.65rem">Tipp: <code>set_min</code> wirkt idempotent und eignet sich ideal, um Android-Zeiten (z. B. über eine Home-Assistant-Family-Link-Integration) automatisch auf das Linux-Tagesbudget anzurechnen.</p>
+</section>
+
+<section class="card">
+  <h2>4. Quellcode &amp; Dokumentation</h2>
+  <p class="muted">Vollständige Dokumentation, ADRs, Quadlet &amp; Client-Skripte: <a href="https://github.com/stesind/screentime" target="_blank" rel="noopener noreferrer">github.com/stesind/screentime</a></p>
+</section>
+{{end}}
+{{end}}

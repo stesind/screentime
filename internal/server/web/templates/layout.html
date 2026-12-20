@@ -32,15 +32,35 @@
         <a href="/" class="{{if eq .ActiveNav "dashboard"}}active{{end}}">{{.T "nav.dashboard"}}</a>
         <a href="/clients" class="{{if eq .ActiveNav "clients"}}active{{end}}">{{.T "nav.clients"}}</a>
         <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{.T "nav.settings"}}</a>
-        <button type="button" class="theme-toggle" data-theme-toggle
-                title="{{.T "theme.title"}}"
-                data-label-auto="{{.T "theme.auto"}}"
-                data-label-light="{{.T "theme.light"}}"
-                data-label-dark="{{.T "theme.dark"}}">◐ {{.T "theme.auto"}}</button>
-        <form method="post" action="/logout" style="display:inline;margin:0">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <button type="submit" class="nav-link">{{.T "nav.logout"}}</button>
-        </form>
+        <details class="menu-dropdown">
+          <summary class="menu-btn" aria-label="{{.T "nav.menu"}}" title="{{.T "nav.menu"}}">☰</summary>
+          <div class="menu-panel">
+            <a href="/help" class="menu-item {{if eq .ActiveNav "help"}}active{{end}}">{{.T "nav.help"}}</a>
+            <a href="/legal" class="menu-item {{if eq .ActiveNav "legal"}}active{{end}}">{{.T "footer.legal"}}</a>
+            <div class="menu-sep"></div>
+            <div class="menu-row">
+              <span class="muted">{{.T "menu.theme"}}</span>
+              <button type="button" class="theme-toggle" data-theme-toggle
+                      title="{{.T "theme.title"}}"
+                      data-label-auto="{{.T "theme.auto"}}"
+                      data-label-light="{{.T "theme.light"}}"
+                      data-label-dark="{{.T "theme.dark"}}">◐ {{.T "theme.auto"}}</button>
+            </div>
+            <div class="menu-row">
+              <span class="muted">{{.T "menu.language"}}</span>
+              <span class="menu-lang">
+                <a href="/lang/de?next={{.CurrentPath}}" class="{{if eq .Lang "de"}}lang-active{{end}}">DE</a>
+                <span class="muted">/</span>
+                <a href="/lang/en?next={{.CurrentPath}}" class="{{if eq .Lang "en"}}lang-active{{end}}">EN</a>
+              </span>
+            </div>
+            <div class="menu-sep"></div>
+            <form method="post" action="/logout" style="margin:0">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <button type="submit" class="menu-item menu-logout">{{.T "nav.logout"}}</button>
+            </form>
+          </div>
+        </details>
       </nav>
     </div>
   </header>
@@ -57,12 +77,14 @@
     {{block "content" .}}{{end}}
   </main>
   <footer class="footer">
+    <a href="/help">{{.T "nav.help"}}</a>
+    <span class="muted"> · </span>
     <a href="/legal">{{.T "footer.legal"}}</a>
+    {{if not .User}}
     <span class="muted"> · </span>
     <a href="/lang/de?next={{.CurrentPath}}" class="{{if eq .Lang "de"}}lang-active{{end}}">DE</a>
     <span class="muted">/</span>
     <a href="/lang/en?next={{.CurrentPath}}" class="{{if eq .Lang "en"}}lang-active{{end}}">EN</a>
-    {{if not .User}}
     <span class="muted"> · </span>
     <button type="button" class="theme-toggle" data-theme-toggle
             title="{{.T "theme.title"}}"

@@ -70,8 +70,9 @@ func New(store *Store, cfg Config) (*Server, error) {
 }
 
 func (s *Server) routes() {
-	// Health, legal notice, language switch & PWA assets
+	// Health, help, legal notice, language switch & PWA assets
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /help", s.handleHelpGet)
 	s.mux.HandleFunc("GET /legal", s.handleLegalGet)
 	s.mux.HandleFunc("GET /lang/{code}", s.handleLangSwitch)
 	s.mux.HandleFunc("GET /manifest.json", s.handleManifest)

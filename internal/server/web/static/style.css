@@ -492,6 +492,97 @@ select {
 .pw-toggle.is-visible .icon-show { display: none; }
 .pw-toggle.is-visible .icon-hide { display: block; }
 
+.menu-dropdown {
+  position: relative;
+}
+
+.menu-btn {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 36px;
+  padding: 0 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 1.05rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.menu-btn::-webkit-details-marker { display: none; }
+.menu-btn:hover { border-color: var(--primary); }
+
+.menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.45rem);
+  min-width: 240px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.22);
+  padding: 0.4rem;
+  z-index: 30;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.menu-item:hover, .menu-item.active {
+  background: var(--surface-alt);
+}
+
+.menu-logout {
+  color: var(--danger);
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.88rem;
+}
+
+.menu-lang a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.15rem 0.25rem;
+}
+
+.menu-lang a.lang-active {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 0.35rem 0;
+}
+
+h3 {
+  margin: 0.85rem 0 0.4rem;
+  font-size: 1rem;
+}
+
 @media (max-width: 600px) {
   .schedule-table, .schedule-table tbody, .schedule-table tr, .schedule-table td {
     display: block;

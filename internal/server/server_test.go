@@ -169,8 +169,8 @@ func TestWebAuthSetupCSRFAndPWA(t *testing.T) {
 		t.Fatalf("expected 200 creating client with valid CSRF, got err=%v status=%d", err, resp.StatusCode)
 	}
 
-	// PWA & legal endpoints
-	for _, path := range []string{"/manifest.json", "/sw.js", "/static/icon.svg", "/static/icon-192.png", "/healthz", "/legal"} {
+	// PWA, help & legal endpoints
+	for _, path := range []string{"/manifest.json", "/sw.js", "/static/icon.svg", "/static/icon-192.png", "/healthz", "/help", "/legal"} {
 		r, err := http.Get(ts.URL + path)
 		if err != nil || r.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s failed: err=%v status=%v", path, err, r.StatusCode)

@@ -87,3 +87,19 @@ document.addEventListener('click', (e) => {
     setTimeout(() => { btn.textContent = old; }, 1800);
   }).catch(() => {});
 });
+
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('details.menu-dropdown[open]').forEach((menu) => {
+    if (!menu.contains(e.target)) {
+      menu.removeAttribute('open');
+    }
+  });
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('details.menu-dropdown[open]').forEach((menu) => {
+      menu.removeAttribute('open');
+    });
+  }
+});

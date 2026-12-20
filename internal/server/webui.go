@@ -27,6 +27,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"clients.html",
 		"settings.html",
 		"legal.html",
+		"help.html",
 	}
 	out := make(map[string]*template.Template, len(pages))
 	for _, p := range pages {
@@ -175,7 +176,27 @@ func newBasePage(r *http.Request, ws *WebSession, title, activeNav, flash, errMs
 func (s *Server) handleLegalGet(w http.ResponseWriter, r *http.Request) {
 	ws, _ := s.currentSession(r)
 	lang := detectLang(r)
-	s.renderPage(w, "legal.html", http.StatusOK, newBasePage(r, ws, T(lang, "legal.title"), "", "", ""))
+	s.renderPage(w, "legal.html", http.StatusOK, newBasePage(r, ws, T(lang, "legal.title"), "legal", "", ""))
+}
+
+func (s *Server) handleHelpGet(w http.ResponseWriter, r *http.Request) {
+	ws, _ := s.currentSession(r)
+	lang := detectLang(r)
+	scheme := "http"
+	if isRequestHTTPS(r, s.trustProxy) {
+		scheme = "https"
+	}
+	origin := scheme + "://" + r.Host
+	if r.Host == "" {
+		origin = "https://screentime.example.com"
+	}
+	s.renderPage(w, "help.html", http.StatusOK, struct {
+		basePageData
+		ServerOrigin string
+	}{
+		basePageData: newBasePage(r, ws, T(lang, "help.title"), "help", "", ""),
+		ServerOrigin: origin,
+	})
 }
 
 func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
