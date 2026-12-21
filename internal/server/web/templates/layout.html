@@ -29,12 +29,19 @@
         <span>ScreenTime</span>
       </a>
       <nav class="nav">
-        <a href="/" class="{{if eq .ActiveNav "dashboard"}}active{{end}}">{{.T "nav.dashboard"}}</a>
-        <a href="/clients" class="{{if eq .ActiveNav "clients"}}active{{end}}">{{.T "nav.clients"}}</a>
-        <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{.T "nav.settings"}}</a>
+        <a href="/" class="nav-desktop-link {{if eq .ActiveNav "dashboard"}}active{{end}}">{{.T "nav.dashboard"}}</a>
+        <a href="/clients" class="nav-desktop-link {{if eq .ActiveNav "clients"}}active{{end}}">{{.T "nav.clients"}}</a>
+        <a href="/settings" class="nav-desktop-link {{if eq .ActiveNav "settings"}}active{{end}}">{{.T "nav.settings"}}</a>
         <details class="menu-dropdown">
           <summary class="menu-btn" aria-label="{{.T "nav.menu"}}" title="{{.T "nav.menu"}}">☰</summary>
           <div class="menu-panel">
+            <div class="menu-mobile-only">
+              <a href="/" class="menu-item {{if eq .ActiveNav "dashboard"}}active{{end}}">{{.T "nav.dashboard"}}</a>
+              <a href="/clients" class="menu-item {{if eq .ActiveNav "clients"}}active{{end}}">{{.T "nav.clients"}}</a>
+              <a href="/settings" class="menu-item {{if eq .ActiveNav "settings"}}active{{end}}">{{.T "nav.settings"}}</a>
+              <div class="menu-sep"></div>
+            </div>
+            <a href="/profiles/new" class="menu-item {{if eq .ActiveNav "profile_new"}}active{{end}}">{{.T "dash.add_child"}}</a>
             <a href="/help" class="menu-item {{if eq .ActiveNav "help"}}active{{end}}">{{.T "nav.help"}}</a>
             <a href="/legal" class="menu-item {{if eq .ActiveNav "legal"}}active{{end}}">{{.T "footer.legal"}}</a>
             <div class="menu-sep"></div>

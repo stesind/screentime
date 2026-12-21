@@ -803,7 +803,7 @@ func (s *Server) handleProfileNewGet(w http.ResponseWriter, r *http.Request, ws 
 		Days     []dayFormRow
 		Mappings []ClientMapping
 	}{
-		basePageData: newBasePage(r, ws, T(lang, "profile.title_new"), "dashboard", "", ""),
+		basePageData: newBasePage(r, ws, T(lang, "profile.title_new"), "profile_new", "", ""),
 		IsNew:        true,
 		Profile:      p,
 		Days:         buildDayFormRows(lang, p),

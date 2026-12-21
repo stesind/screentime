@@ -12,26 +12,69 @@
 <section class="card">
   <h2>1. Quick Start</h2>
   <ol>
-    <li><strong>Create a child profile:</strong> Under <a href="/">Overview</a>, click <em>+ Add child</em> and configure daily limits and allowed time windows per weekday (empty = unlimited, <code>0</code> or <code>-</code> = day blocked).</li>
-    <li><strong>Add a computer, copy token &amp; map user:</strong> Under <a href="/clients">Computers</a>, create an entry for each Linux PC, copy the one-time Bearer token, and assign each child's exact Linux username to their profile (must match <code>managed_users</code> in <code>agent.toml</code>).</li>
+    <li><strong>Create a child profile:</strong> Open the <code>☰</code> menu, click <em>+ Add child</em>, and configure daily limits and allowed time windows per weekday (empty = unlimited, <code>0</code> or <code>-</code> = day blocked).</li>
+    <li><strong>Add a computer, copy token &amp; map user:</strong> Under <a href="/clients">Computers</a>, create an entry for each Linux PC, copy the one-time Bearer token, and assign each child's exact Linux username to their profile.</li>
     <li><strong>Install the Linux agent:</strong> Deploy <code>screentime-agent</code> on each child computer (Arch Linux, CachyOS, or Ubuntu) as shown below.</li>
     <li><strong>Install as Android app (PWA):</strong> Open <code>{{.ServerOrigin}}</code> in Chrome or Firefox on your phone and choose <em>Install app</em> / <em>Add to Home screen</em>.</li>
   </ol>
 </section>
 
 <section class="card">
-  <h2>2. Linux Client Setup (Arch, CachyOS &amp; Ubuntu)</h2>
-  <p class="muted">The agent runs as unprivileged user <code>_screentime</code> (no <code>root</code> network daemon), enforces limits 100% offline via <code>loginctl</code> + Polkit, and never locks accounts with <code>UID &lt; 1000</code> or members of <code>sudo</code>/<code>wheel</code>/<code>admin</code>.</p>
+  <h2>2. User Mapping &amp; Token Rotation</h2>
+  <ul>
+    <li><strong>Two-sided user mapping (required):</strong> For screen time to be tracked and enforced, the exact Linux username must be configured in <strong>two places</strong>:
+      <ol style="margin-top:0.35rem">
+        <li>In the Web UI under <a href="/clients">Computers</a>: map the Linux username (e.g. <code>lisa</code>) to the child profile. If a child uses multiple PCs, usage is summed automatically across all computers.</li>
+        <li>On the Linux computer in <code>/etc/screentime/agent.toml</code>: list the same username in <code>managed_users</code> (local opt-in guard; accounts with <code>UID &lt; 1000</code> and members of <code>sudo</code>/<code>wheel</code>/<code>admin</code> are always ignored).</li>
+      </ol>
+    </li>
+    <li><strong>When to rotate a client token:</strong> The client token is displayed only once when created (the server only stores its SHA-256 hash). Use <em>Computers → Rotate token</em> only if:
+      <ul>
+        <li>the token may have leaked, or a computer was lost/handed off, or</li>
+        <li>a computer is reinstalled and you no longer have the original token.</li>
+      </ul>
+      <strong>Not needed</strong> when adding more children to the same PC or updating the agent — use <code>--keep-token</code> instead. After rotating, the old token becomes invalid immediately.
+    </li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>3. Linux Client Setup (Arch, CachyOS &amp; Ubuntu)</h2>
+  <p class="muted">The agent runs as unprivileged user <code>_screentime</code> (no <code>root</code> network daemon) and enforces limits 100% offline via <code>loginctl</code> + Polkit.</p>
 
   <h3>Option A: Remote install via SSH (recommended)</h3>
   <div class="code-box" id="help-ssh-cmd">./deploy/client/deploy-remote.sh admin@kids-pc.local \
   --server-url {{.ServerOrigin}} \
   --users lisa \
   --enable-pam</div>
-  <div class="actions-row" style="margin-bottom:1rem">
+  <div class="actions-row" style="margin-bottom:0.85rem">
     <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Copy command</button>
   </div>
-  <p class="muted">For updates or adding more users on an existing PC, pass all managed users together with <code>--keep-token</code> (keeps <code>/etc/screentime/token</code> unchanged). Only rotate a token under <a href="/clients">Computers</a> if it was leaked, a PC was lost/reinstalled without a backup of the token.</p>
+  <p class="muted">Updating or adding users on an existing PC (pass all managed users on that PC together):</p>
+  <div class="code-box" style="margin-bottom:1rem">./deploy/client/deploy-remote.sh admin@kids-pc.local \
+  --server-url {{.ServerOrigin}} \
+  --users lisa,max \
+  --keep-token</div>
+
+  <h3>Options of <code>deploy-remote.sh</code></h3>
+  <table class="schedule-table" style="margin-bottom:1rem">
+    <thead>
+      <tr><th>Option</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>&lt;user@host&gt;</code></td><td>SSH target of the child PC (requires <code>sudo</code> on target)</td></tr>
+      <tr><td><code>--users &lt;u1,u2&gt;</code></td><td>Comma-separated Linux usernames for <code>managed_users</code> (replaces <code>agent.toml</code>; pass all children on that PC)</td></tr>
+      <tr><td><code>--server-url &lt;url&gt;</code></td><td>ScreenTime server URL</td></tr>
+      <tr><td><code>--token &lt;token&gt;</code></td><td>Client token (prefer <code>--token-file</code> or hidden interactive prompt)</td></tr>
+      <tr><td><code>--token-file &lt;path&gt;</code></td><td>Read client token from a local file</td></tr>
+      <tr><td><code>--keep-token</code></td><td>Keep existing <code>/etc/screentime/token</code> on target (ideal for updates or adding users)</td></tr>
+      <tr><td><code>--enable-pam</code></td><td>Enable Fail-Open PAM login blocker with <code>.bak</code> backup (idempotent)</td></tr>
+      <tr><td><code>--count-tty</code></td><td>Also count text consoles (TTY) as screen time (default: <code>false</code>)</td></tr>
+      <tr><td><code>--binary &lt;path&gt;</code></td><td>Use a specific <code>screentime-agent</code> binary</td></tr>
+      <tr><td><code>--skip-build</code></td><td>Disable automatic build if binary is missing locally</td></tr>
+      <tr><td><code>-p, --port &lt;port&gt;</code></td><td>Custom SSH port (default: <code>22</code>)</td></tr>
+    </tbody>
+  </table>
 
   <h3>Option B: Local install on the computer</h3>
   <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent
@@ -50,8 +93,8 @@ sudo systemctl enable --now screentime-agent.service</div>
 </section>
 
 <section class="card">
-  <h2>3. Home Assistant &amp; REST API</h2>
-  <p class="muted">Create a dedicated API token under <a href="/settings">Settings → API Tokens</a> and use the template <code>deploy/homeassistant/screentime.yaml</code> from the repository.</p>
+  <h2>4. Home Assistant &amp; REST API</h2>
+  <p class="muted">Create a dedicated API token under <a href="/settings">Settings → API Tokens</a> and use <code>deploy/homeassistant/screentime.yaml</code> (includes REST sensors, 7-day per-PC history <code>history_7d</code>, ApexCharts/Markdown cards, and quick-action commands).</p>
   <div class="code-box">GET  {{.ServerOrigin}}/api/v1/admin/profiles
 GET  {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;
 POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/bonus   {"delta_min": 15}  or  {"set_min": -20}
@@ -61,33 +104,76 @@ POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
 </section>
 
 <section class="card">
-  <h2>4. Source Code &amp; Documentation</h2>
+  <h2>5. Source Code &amp; Documentation</h2>
   <p class="muted">Full documentation, ADRs, Quadlet &amp; client scripts: <a href="https://github.com/stesind/screentime" target="_blank" rel="noopener noreferrer">github.com/stesind/screentime</a></p>
 </section>
 {{else}}
 <section class="card">
   <h2>1. Schnellstart</h2>
   <ol>
-    <li><strong>Kind-Profil anlegen:</strong> Auf der <a href="/">Übersicht</a> auf <em>+ Kind anlegen</em> klicken und Tageslimits sowie erlaubte Zeitfenster pro Wochentag festlegen (leer = unbegrenzt, <code>0</code> oder <code>-</code> = Tag gesperrt).</li>
-    <li><strong>Rechner anlegen, Token kopieren &amp; Benutzer zuordnen:</strong> Unter <a href="/clients">Rechner</a> jeden Kinder-PC anlegen, den einmalig angezeigten Bearer-Token kopieren und den exakten Linux-Benutzernamen dem Kind-Profil zuordnen (muss mit <code>managed_users</code> in <code>agent.toml</code> übereinstimmen).</li>
+    <li><strong>Kind-Profil anlegen:</strong> Im <code>☰</code>-Menü auf <em>+ Kind anlegen</em> klicken und Tageslimits sowie erlaubte Zeitfenster pro Wochentag festlegen (leer = unbegrenzt, <code>0</code> oder <code>-</code> = Tag gesperrt).</li>
+    <li><strong>Rechner anlegen, Token kopieren &amp; Benutzer zuordnen:</strong> Unter <a href="/clients">Rechner</a> jeden Kinder-PC anlegen, den einmalig angezeigten Bearer-Token kopieren und den exakten Linux-Benutzernamen dem Kind-Profil zuordnen.</li>
     <li><strong>Client-Agent installieren:</strong> Den Dienst <code>screentime-agent</code> wie unten beschrieben auf dem Kinderrechner (Arch Linux, CachyOS oder Ubuntu) einrichten.</li>
     <li><strong>Als Android-App (PWA) nutzen:</strong> <code>{{.ServerOrigin}}</code> im Android-Browser öffnen und <em>App installieren</em> bzw. <em>Zum Startbildschirm hinzufügen</em> wählen.</li>
   </ol>
 </section>
 
 <section class="card">
-  <h2>2. Kinderrechner einrichten (Arch, CachyOS &amp; Ubuntu)</h2>
-  <p class="muted">Der Agent läuft unprivilegiert als <code>_screentime</code> (kein <code>root</code>-Netzwerkdienst), setzt Limits 100 % offline über <code>loginctl</code> + Polkit durch und sperrt niemals Konten mit <code>UID &lt; 1000</code> oder Mitglieder von <code>sudo</code>/<code>wheel</code>/<code>admin</code>.</p>
+  <h2>2. Benutzerzuordnung &amp; Token-Rotation</h2>
+  <ul>
+    <li><strong>Zweiseitige Benutzerzuordnung (Pflicht):</strong> Damit Bildschirmzeit gezählt und durchgesetzt wird, muss der exakte Linux-Benutzername an <strong>zwei Stellen</strong> hinterlegt sein:
+      <ol style="margin-top:0.35rem">
+        <li>Im Web-UI unter <a href="/clients">Rechner</a>: beim jeweiligen PC den Linux-Benutzernamen (z. B. <code>lisa</code>) dem Kind-Profil zuordnen. Bei mehreren PCs werden die Zeiten automatisch rechnerübergreifend summiert.</li>
+        <li>Auf dem Kinderrechner in <code>/etc/screentime/agent.toml</code>: derselbe Name in <code>managed_users</code> (Opt-in-Schutz; Konten mit <code>UID &lt; 1000</code> sowie <code>sudo</code>/<code>wheel</code>/<code>admin</code> werden immer ignoriert).</li>
+      </ol>
+    </li>
+    <li><strong>Wann muss ein Client-Token rotiert werden?</strong> Der Client-Token wird beim Anlegen nur einmalig angezeigt (auf dem Server liegt nur sein SHA-256-Hash). <em>Rechner → Token rotieren</em> ist nur nötig, wenn:
+      <ul>
+        <li>der Verdacht besteht, dass der Token bekannt wurde oder ein Rechner verloren/weitergegeben wurde, oder</li>
+        <li>ein Rechner neu aufgesetzt wird und der ursprüngliche Token nicht mehr vorliegt.</li>
+      </ul>
+      <strong>Nicht nötig</strong> beim Hinzufügen weiterer Benutzer auf demselben PC oder bei Updates – dafür <code>--keep-token</code> nutzen. Nach einer Rotation ist der alte Token sofort ungültig.
+    </li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>3. Kinderrechner einrichten (Arch, CachyOS &amp; Ubuntu)</h2>
+  <p class="muted">Der Agent läuft unprivilegiert als <code>_screentime</code> (kein <code>root</code>-Netzwerkdienst) und setzt Limits 100 % offline über <code>loginctl</code> + Polkit durch.</p>
 
   <h3>Option A: Remote-Installation per SSH (empfohlen)</h3>
   <div class="code-box" id="help-ssh-cmd">./deploy/client/deploy-remote.sh admin@kids-pc.local \
   --server-url {{.ServerOrigin}} \
   --users lisa \
   --enable-pam</div>
-  <div class="actions-row" style="margin-bottom:1rem">
+  <div class="actions-row" style="margin-bottom:0.85rem">
     <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Befehl kopieren</button>
   </div>
-  <p class="muted">Für Updates oder weitere Benutzer auf einem bestehenden PC einfach alle verwalteten Benutzer zusammen mit <code>--keep-token</code> übergeben (behält <code>/etc/screentime/token</code>). Ein Token muss unter <a href="/clients">Rechner</a> nur rotiert werden, wenn er bekannt wurde oder ein PC ohne gesicherten Token neu aufgesetzt wird.</p>
+  <p class="muted">Für Updates oder weitere Benutzer auf einem bestehenden PC (alle verwalteten Benutzer des PCs gemeinsam angeben):</p>
+  <div class="code-box" style="margin-bottom:1rem">./deploy/client/deploy-remote.sh admin@kids-pc.local \
+  --server-url {{.ServerOrigin}} \
+  --users lisa,max \
+  --keep-token</div>
+
+  <h3>Optionen von <code>deploy-remote.sh</code></h3>
+  <table class="schedule-table" style="margin-bottom:1rem">
+    <thead>
+      <tr><th>Option</th><th>Beschreibung</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>&lt;user@host&gt;</code></td><td>SSH-Ziel des Kinderrechners (benötigt <code>sudo</code> auf dem Zielrechner)</td></tr>
+      <tr><td><code>--users &lt;u1,u2&gt;</code></td><td>Kommagetrennte Linux-Benutzer für <code>managed_users</code> (überschreibt <code>agent.toml</code>; alle Kinder dieses PCs angeben)</td></tr>
+      <tr><td><code>--server-url &lt;url&gt;</code></td><td>URL des ScreenTime-Servers</td></tr>
+      <tr><td><code>--token &lt;token&gt;</code></td><td>Client-Token (besser <code>--token-file</code> oder verdeckte Eingabe nutzen)</td></tr>
+      <tr><td><code>--token-file &lt;pfad&gt;</code></td><td>Liest den Client-Token aus einer lokalen Datei</td></tr>
+      <tr><td><code>--keep-token</code></td><td>Behält den vorhandenen <code>/etc/screentime/token</code> (ideal für Updates &amp; weitere Benutzer)</td></tr>
+      <tr><td><code>--enable-pam</code></td><td>Aktiviert den Fail-Open PAM-Login-Blocker inkl. <code>.bak</code>-Backup (idempotent)</td></tr>
+      <tr><td><code>--count-tty</code></td><td>Zählt zusätzlich Textkonsolen (TTY) als Bildschirmzeit (Standard: <code>false</code>)</td></tr>
+      <tr><td><code>--binary &lt;pfad&gt;</code></td><td>Nutzt ein bestimmtes <code>screentime-agent</code>-Binary</td></tr>
+      <tr><td><code>--skip-build</code></td><td>Kein automatischer Build, falls das Binary lokal fehlt</td></tr>
+      <tr><td><code>-p, --port &lt;port&gt;</code></td><td>Abweichender SSH-Port (Standard: <code>22</code>)</td></tr>
+    </tbody>
+  </table>
 
   <h3>Option B: Lokale Installation auf dem Kinderrechner</h3>
   <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent
@@ -106,8 +192,8 @@ sudo systemctl enable --now screentime-agent.service</div>
 </section>
 
 <section class="card">
-  <h2>3. Home Assistant &amp; REST-API</h2>
-  <p class="muted">Lege unter <a href="/settings">Einstellungen → API-Tokens</a> einen separaten Token an und nutze die Vorlage <code>deploy/homeassistant/screentime.yaml</code> aus dem Repository.</p>
+  <h2>4. Home Assistant &amp; REST-API</h2>
+  <p class="muted">Lege unter <a href="/settings">Einstellungen → API-Tokens</a> einen separaten Token an und nutze <code>deploy/homeassistant/screentime.yaml</code> (inkl. REST-Sensoren, 7-Tage-Verlauf <code>history_7d</code> pro Rechner, ApexCharts-/Markdown-Diagramm und Steuerbefehlen).</p>
   <div class="code-box">GET  {{.ServerOrigin}}/api/v1/admin/profiles
 GET  {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;
 POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/bonus   {"delta_min": 15}  oder  {"set_min": -20}
@@ -117,7 +203,7 @@ POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
 </section>
 
 <section class="card">
-  <h2>4. Quellcode &amp; Dokumentation</h2>
+  <h2>5. Quellcode &amp; Dokumentation</h2>
   <p class="muted">Vollständige Dokumentation, ADRs, Quadlet &amp; Client-Skripte: <a href="https://github.com/stesind/screentime" target="_blank" rel="noopener noreferrer">github.com/stesind/screentime</a></p>
 </section>
 {{end}}

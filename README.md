@@ -5,7 +5,8 @@ Schlanke, selbstgehostete Bildschirmzeit-Steuerung für Linux-Kinderrechner (**A
 ## Funktionsumfang
 
 * **Kind-Profile** mit Tageslimits & erlaubten Zeitfenstern pro Wochentag (rechnerübergreifende Zeitzählung bei mehreren PCs)
-* **Sofort-Aktionen per Handy/PWA:** `+15 Min`, `+30 Min`, `-15 Min`, `Sofort sperren` und `Entsperren` mit Echtzeit-Push über Server-Sent Events (SSE)
+* **7-Tage-Verbrauchsdiagramm (Family-Link-Stil):** Gestapelte Säulen pro Kind mit farbigen Schichten pro Rechner, Y-Achsen-Skala, Limit-Linie, Farblegende und antippbaren Tagesdetails
+* **Sofort-Aktionen per Handy/PWA:** `+15 Min`, `+30 Min`, `-15 Min`, `Sofort sperren` und `Entsperren` mit Echtzeit-Push über Server-Sent Events (SSE), inkl. DE/EN-Mehrsprachigkeit und Auto/Hell/Dunkel-Theme
 * **100 % Offline-first:** Lokale Zeitzählung & Sperre laufen auf dem Kinderrechner lückenlos weiter, auch ohne WLAN oder bei Offline-Boot
 * **Kein `root`-Netzwerkdienst:** Der Client-Agent läuft als unprivilegierter Benutzer `_screentime` mit schmaler Polkit-Regel (`loginctl`) und Fail-Open-PAM-Check
 * **Dreifacher Sudo-/Admin-Schutz:** Sperrt niemals `UID < 1000`, niemals Mitglieder von `sudo`/`wheel`/`admin` und nur Benutzer aus der lokalen Opt-in-Liste `managed_users`
@@ -60,7 +61,7 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
    ```
 4. Im Browser `https://screentime.example.com` öffnen → einmalig das Eltern-Konto anlegen (`/setup`).
 5. Auf Android im Browser öffnen und **„App installieren“ / „Zum Startbildschirm hinzufügen“** wählen.
-6. Kind-Profil anlegen, unter **Rechner** den Kinder-PC erstellen (Token kopieren) und dort den **Linux-Benutzernamen dem Kind-Profil zuordnen**.
+6. Im `☰`-Menü über **+ Kind anlegen** ein Kind-Profil erstellen, unter **Rechner** den Kinder-PC anlegen (Token kopieren) und dort den **Linux-Benutzernamen dem Kind-Profil zuordnen**.
 
 ### Wichtig: Benutzerzuordnung & Client-Token-Rotation
 
@@ -145,7 +146,8 @@ Für Updates oder weitere Benutzer auf einem bereits eingerichteten Rechner (beh
    screentime_auth_header: "Bearer <DEIN-API-TOKEN>"
    ```
 3. Vorlage [deploy/homeassistant/screentime.yaml](deploy/homeassistant/screentime.yaml) in Home Assistant übernehmen und die Profil-ID anpassen.
-   * Enthält Sensoren für Restzeit, Verbrauch, Status, Aktiv- und Sperrzustand.
+   * Enthält Sensoren für Restzeit, Verbrauch, 7-Tage-Verlauf (`history_7d` inkl. `by_client`), Status, Aktiv- und Sperrzustand.
+   * Enthält fertige Dashboard-Vorlagen für ein gestapeltes 7-Tage-Diagramm (ApexCharts Card via HACS oder nativ per Markdown-Karte).
    * Enthält `rest_command`-Aktionen für `+15m`, `Sperren`, `Entsperren` sowie ein idempotentes `set_min`-Beispiel, um z. B. Android-Zeiten aus einer Home-Assistant-Family-Link-Integration automatisch auf das Linux-Tagesbudget anzurechnen.
 
 ## Lizenz, Datenschutz & Haftungsausschluss

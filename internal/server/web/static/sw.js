@@ -1,4 +1,4 @@
-const CACHE_NAME = 'screentime-static-v6';
+const CACHE_NAME = 'screentime-static-v7';
 const STATIC_ASSETS = [
   '/static/style.css',
   '/static/app.js',

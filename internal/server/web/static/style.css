@@ -578,6 +578,25 @@ select {
   margin: 0.35rem 0;
 }
 
+.menu-mobile-only {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0.55rem 0.9rem;
+  }
+  .topbar-inner {
+    flex-wrap: nowrap;
+  }
+  .nav .nav-desktop-link {
+    display: none;
+  }
+  .menu-mobile-only {
+    display: block;
+  }
+}
+
 h3 {
   margin: 0.85rem 0 0.4rem;
   font-size: 1rem;
