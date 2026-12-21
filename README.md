@@ -78,6 +78,12 @@ Mit automatischer Aktivierung des Fail-Open-PAM-Login-Blockers (inkl. `.bak`-Bac
 ./deploy/client/deploy-remote.sh admin@kids-pc.local --users lisa --enable-pam
 ```
 
+Für Updates oder weitere Benutzer auf einem bereits eingerichteten Rechner (behält den bestehenden `/etc/screentime/token`):
+
+```bash
+./deploy/client/deploy-remote.sh admin@kids-pc.local --users lisa,max --keep-token
+```
+
 ### Option B: Lokale Installation auf dem Kinderrechner
 
 1. Das gebaute statische Binary `bin/screentime-agent` und den Ordner `deploy/client/` auf den Kinderrechner kopieren.

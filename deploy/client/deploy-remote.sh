@@ -14,6 +14,7 @@ SERVER_URL="https://screentime.example.com"
 MANAGED_USERS=""
 TOKEN=""
 TOKEN_FILE=""
+KEEP_TOKEN=0
 SSH_TARGET=""
 SSH_PORT=""
 ENABLE_PAM=0
@@ -34,6 +35,8 @@ Optionen:
   --server-url <url>    URL des ScreenTime-Servers (Standard: ${SERVER_URL})
   --token <token>       Client-Token aus der Web-UI (besser: --token-file oder Prompt)
   --token-file <pfad>   Datei, aus der der Client-Token lokal gelesen wird
+  --keep-token          Vorhandenen /etc/screentime/token auf dem Zielrechner behalten
+                        (ideal fuer Updates oder weitere Benutzer)
   --enable-pam          Aktiviert zusaetzlich den Fail-Open PAM-Login-Blocker
                         (mit .bak-Backup der PAM-Datei)
   --count-tty           Auch TTY-Konsolen als Bildschirmzeit zaehlen (Standard: false)
@@ -65,6 +68,10 @@ while [ $# -gt 0 ]; do
         --token-file)
             TOKEN_FILE="${2:-}"
             shift 2
+            ;;
+        --keep-token)
+            KEEP_TOKEN=1
+            shift
             ;;
         --enable-pam)
             ENABLE_PAM=1
@@ -147,22 +154,29 @@ fi
 
 MANAGED_USERS_TOML="[$(IFS=', '; echo "${TOML_USERS[*]}")]"
 
-# 2. Client-Token lesen (ohne Ausgabe im Terminal)
-if [ -n "$TOKEN_FILE" ]; then
-    if [ ! -r "$TOKEN_FILE" ]; then
-        echo "Fehler: Token-Datei nicht lesbar: $TOKEN_FILE" >&2
-        exit 1
+# 2. Client-Token lesen (ohne Ausgabe im Terminal) oder bestehenden Token behalten
+if [ "$KEEP_TOKEN" -eq 0 ]; then
+    if [ -n "$TOKEN_FILE" ]; then
+        if [ ! -r "$TOKEN_FILE" ]; then
+            echo "Fehler: Token-Datei nicht lesbar: $TOKEN_FILE" >&2
+            exit 1
+        fi
+        TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+        if [ -z "$TOKEN" ]; then
+            echo "Fehler: Token-Datei ist leer: $TOKEN_FILE" >&2
+            exit 1
+        fi
+    elif [ -z "$TOKEN" ]; then
+        read -rsp "Client-Token aus der ScreenTime-Web-UI (leer lassen = vorhandenen Token behalten): " TOKEN
+        echo ""
+        TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
+        if [ -z "$TOKEN" ]; then
+            KEEP_TOKEN=1
+            echo "    Behalte vorhandenen /etc/screentime/token auf ${SSH_TARGET}."
+        fi
+    else
+        TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
     fi
-    TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
-elif [ -z "$TOKEN" ]; then
-    read -rsp "Client-Token aus der ScreenTime-Web-UI (Eingabe unsichtbar): " TOKEN
-    echo ""
-fi
-
-TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
-if [ -z "$TOKEN" ]; then
-    echo "Fehler: Client-Token darf nicht leer sein." >&2
-    exit 1
 fi
 
 # 3. Remote-Architektur pruefen & passendes statisches Binary sicherstellen
@@ -240,22 +254,36 @@ count_tty = ${COUNT_TTY}
 EOF
 chmod 0640 "${LOCAL_STAGE}/agent.toml"
 
-(
-    umask 077
-    printf '%s\n' "$TOKEN" > "${LOCAL_STAGE}/token"
-)
+if [ "$KEEP_TOKEN" -eq 0 ]; then
+    (
+        umask 077
+        printf '%s\n' "$TOKEN" > "${LOCAL_STAGE}/token"
+    )
+fi
 
 cat > "${LOCAL_STAGE}/remote-install.sh" <<'REMOTE_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 STAGE="$1"
 ENABLE_PAM="$2"
+KEEP_TOKEN="$3"
 
 "${STAGE}/install-client.sh" "${STAGE}/screentime-agent"
 
-echo "==> Installiere agent.toml und Client-Token..."
+echo "==> Installiere agent.toml..."
 install -m 0640 -o root -g _screentime "${STAGE}/agent.toml" /etc/screentime/agent.toml
-install -m 0600 -o _screentime -g _screentime "${STAGE}/token" /etc/screentime/token
+
+if [ "$KEEP_TOKEN" = "1" ]; then
+    if [ ! -s /etc/screentime/token ]; then
+        echo "Fehler: --keep-token gewaehlt, aber /etc/screentime/token fehlt oder ist leer." >&2
+        echo "Bitte bei Erstinstallation den Client-Token aus der Web-UI angeben." >&2
+        exit 1
+    fi
+    echo "==> Vorhandener Client-Token unter /etc/screentime/token bleibt unveraendert."
+else
+    echo "==> Installiere Client-Token..."
+    install -m 0600 -o _screentime -g _screentime "${STAGE}/token" /etc/screentime/token
+fi
 
 if [ "$ENABLE_PAM" = "1" ]; then
     PAM_LINE="account required pam_exec.so quiet /usr/local/libexec/screentime-pam-check"
@@ -298,7 +326,7 @@ tar -C "$LOCAL_STAGE" -cf - . | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "tar -C '${RE
 
 # 6. Installation per sudo auf dem Zielrechner ausfuehren (mit echtem TTY fuer sudo-Passwort)
 echo "==> Fuehre Installation auf ${SSH_TARGET} aus (sudo-Passwort wird ggf. abgefragt)..."
-ssh -t "${SSH_OPTS[@]}" "$SSH_TARGET" "sudo '${REMOTE_STAGE}/remote-install.sh' '${REMOTE_STAGE}' '${ENABLE_PAM}'"
+ssh -t "${SSH_OPTS[@]}" "$SSH_TARGET" "sudo '${REMOTE_STAGE}/remote-install.sh' '${REMOTE_STAGE}' '${ENABLE_PAM}' '${KEEP_TOKEN}'"
 
 echo ""
 echo "Fertig! screentime-agent wurde auf ${SSH_TARGET} installiert und gestartet."
