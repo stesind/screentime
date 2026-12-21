@@ -25,8 +25,8 @@ Network=proxy.network
 EnvironmentFile=%h/containers/screentime/.env
 Volume=%h/containers/screentime/data:/data:Z
 
-# Eingebauter Healthcheck ohne Shell/curl im Distroless-Image
-HealthCmd=/screentime-server -healthcheck
+# Eingebauter Healthcheck ohne Shell/curl im Distroless-Image (JSON-Exec-Form fuer CMD statt CMD-SHELL!)
+HealthCmd=["/screentime-server", "-healthcheck"]
 HealthInterval=30s
 HealthTimeout=5s
 HealthStartPeriod=10s
