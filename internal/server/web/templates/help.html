@@ -13,7 +13,7 @@
   <h2>1. Quick Start</h2>
   <ol>
     <li><strong>Create a child profile:</strong> Under <a href="/">Overview</a>, click <em>+ Add child</em> and configure daily limits and allowed time windows per weekday (empty = unlimited, <code>0</code> or <code>-</code> = day blocked).</li>
-    <li><strong>Add a computer &amp; copy token:</strong> Under <a href="/clients">Computers</a>, create an entry for each Linux PC, copy the one-time Bearer token, and assign the child's Linux username to their profile.</li>
+    <li><strong>Add a computer, copy token &amp; map user:</strong> Under <a href="/clients">Computers</a>, create an entry for each Linux PC, copy the one-time Bearer token, and assign each child's exact Linux username to their profile (must match <code>managed_users</code> in <code>agent.toml</code>).</li>
     <li><strong>Install the Linux agent:</strong> Deploy <code>screentime-agent</code> on each child computer (Arch Linux, CachyOS, or Ubuntu) as shown below.</li>
     <li><strong>Install as Android app (PWA):</strong> Open <code>{{.ServerOrigin}}</code> in Chrome or Firefox on your phone and choose <em>Install app</em> / <em>Add to Home screen</em>.</li>
   </ol>
@@ -31,6 +31,7 @@
   <div class="actions-row" style="margin-bottom:1rem">
     <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Copy command</button>
   </div>
+  <p class="muted">For updates or adding more users on an existing PC, pass all managed users together with <code>--keep-token</code> (keeps <code>/etc/screentime/token</code> unchanged). Only rotate a token under <a href="/clients">Computers</a> if it was leaked, a PC was lost/reinstalled without a backup of the token.</p>
 
   <h3>Option B: Local install on the computer</h3>
   <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent
@@ -68,7 +69,7 @@ POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
   <h2>1. Schnellstart</h2>
   <ol>
     <li><strong>Kind-Profil anlegen:</strong> Auf der <a href="/">Übersicht</a> auf <em>+ Kind anlegen</em> klicken und Tageslimits sowie erlaubte Zeitfenster pro Wochentag festlegen (leer = unbegrenzt, <code>0</code> oder <code>-</code> = Tag gesperrt).</li>
-    <li><strong>Rechner anlegen &amp; Token kopieren:</strong> Unter <a href="/clients">Rechner</a> jeden Kinder-PC anlegen, den einmalig angezeigten Bearer-Token kopieren und den Linux-Benutzernamen dem Kind-Profil zuordnen.</li>
+    <li><strong>Rechner anlegen, Token kopieren &amp; Benutzer zuordnen:</strong> Unter <a href="/clients">Rechner</a> jeden Kinder-PC anlegen, den einmalig angezeigten Bearer-Token kopieren und den exakten Linux-Benutzernamen dem Kind-Profil zuordnen (muss mit <code>managed_users</code> in <code>agent.toml</code> übereinstimmen).</li>
     <li><strong>Client-Agent installieren:</strong> Den Dienst <code>screentime-agent</code> wie unten beschrieben auf dem Kinderrechner (Arch Linux, CachyOS oder Ubuntu) einrichten.</li>
     <li><strong>Als Android-App (PWA) nutzen:</strong> <code>{{.ServerOrigin}}</code> im Android-Browser öffnen und <em>App installieren</em> bzw. <em>Zum Startbildschirm hinzufügen</em> wählen.</li>
   </ol>
@@ -86,6 +87,7 @@ POST {{.ServerOrigin}}/api/v1/admin/profiles/&lt;id&gt;/unlock  {}</div>
   <div class="actions-row" style="margin-bottom:1rem">
     <button type="button" class="btn btn-sm btn-auto" data-copy-target="help-ssh-cmd" data-copied-label="{{.T "common.copied"}}">Befehl kopieren</button>
   </div>
+  <p class="muted">Für Updates oder weitere Benutzer auf einem bestehenden PC einfach alle verwalteten Benutzer zusammen mit <code>--keep-token</code> übergeben (behält <code>/etc/screentime/token</code>). Ein Token muss unter <a href="/clients">Rechner</a> nur rotiert werden, wenn er bekannt wurde oder ein PC ohne gesicherten Token neu aufgesetzt wird.</p>
 
   <h3>Option B: Lokale Installation auf dem Kinderrechner</h3>
   <div class="code-box">sudo ./deploy/client/install-client.sh ./bin/screentime-agent

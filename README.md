@@ -60,7 +60,19 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
    ```
 4. Im Browser `https://screentime.example.com` öffnen → einmalig das Eltern-Konto anlegen (`/setup`).
 5. Auf Android im Browser öffnen und **„App installieren“ / „Zum Startbildschirm hinzufügen“** wählen.
-6. Kind-Profil anlegen und unter **Rechner** einen Client-Token erzeugen.
+6. Kind-Profil anlegen, unter **Rechner** den Kinder-PC erstellen (Token kopieren) und dort den **Linux-Benutzernamen dem Kind-Profil zuordnen**.
+
+### Wichtig: Benutzerzuordnung & Client-Token-Rotation
+
+* **Zweiseitige Benutzerzuordnung (Pflicht):** Damit die Bildschirmzeit für ein Kind aktiv gezählt und durchgesetzt wird, muss der exakte Linux-Benutzername an **zwei Stellen** hinterlegt sein:
+  1. **Im Web-UI unter „Rechner“:** Beim jeweiligen PC den Linux-Benutzernamen (z. B. `lisa`) dem passenden Kind-Profil zuordnen. Nutzt ein Kind mehrere PCs (auch mit unterschiedlichen Linux-Benutzernamen), werden die Zeiten automatisch rechnerübergreifend summiert.
+  2. **Auf dem Kinderrechner (`/etc/screentime/agent.toml`):** Derselbe Benutzername muss lokal in `managed_users = ["lisa"]` stehen (Opt-in-Schutz: Konten außerhalb dieser Liste sowie `UID < 1000` und `sudo`/`wheel`/`admin` werden niemals gesperrt).
+* **Wann muss ein Client-Token rotiert werden?**
+  Der Client-Token wird beim Anlegen nur **einmalig** angezeigt (auf dem Server liegt nur sein SHA-256-Hash). Eine Rotation über **Rechner → Token rotieren** ist erforderlich, wenn:
+  * der Verdacht besteht, dass der Token bekannt wurde oder ein Rechner verloren/weitergegeben wurde, oder
+  * ein bereits angelegter Rechner neu aufgesetzt wird und der ursprüngliche Token nicht mehr vorliegt.
+  * **Nicht nötig** ist eine Rotation beim Hinzufügen weiterer Benutzer auf demselben PC oder bei Agent-Updates – dafür einfach `--keep-token` in `deploy-remote.sh` nutzen.
+  * Nach einer Rotation ist der alte Token sofort ungültig; der neue Token muss in `/etc/screentime/token` hinterlegt und `screentime-agent.service` neu gestartet werden.
 
 ## Einrichtung auf Kinderrechnern (Arch / CachyOS / Ubuntu)
 
@@ -78,11 +90,28 @@ Mit automatischer Aktivierung des Fail-Open-PAM-Login-Blockers (inkl. `.bak`-Bac
 ./deploy/client/deploy-remote.sh admin@kids-pc.local --users lisa --enable-pam
 ```
 
-Für Updates oder weitere Benutzer auf einem bereits eingerichteten Rechner (behält den bestehenden `/etc/screentime/token`):
+Für Updates oder weitere Benutzer auf einem bereits eingerichteten Rechner (behält den bestehenden `/etc/screentime/token`; alle verwalteten Benutzer des PCs gemeinsam angeben):
 
 ```bash
 ./deploy/client/deploy-remote.sh admin@kids-pc.local --users lisa,max --keep-token
 ```
+
+#### Optionen von `deploy/client/deploy-remote.sh`
+
+| Option | Beschreibung |
+| --- | --- |
+| `<user@host>` | SSH-Ziel des Kinderrechners (erforderlich, benötigt `sudo`-Rechte auf dem Zielrechner) |
+| `--users <u1,u2>` | Kommagetrennte Linux-Benutzernamen für `managed_users` (überschreibt `agent.toml`; bei mehreren Kindern alle gemeinsam angeben; wird sonst interaktiv abgefragt) |
+| `--server-url <url>` | URL des ScreenTime-Servers (Standard: `https://screentime.example.com`) |
+| `--token <token>` | Client-Token aus der Web-UI (besser `--token-file` oder die verdeckte Eingabeaufforderung nutzen) |
+| `--token-file <pfad>` | Lokale Datei, aus der der Client-Token gelesen wird |
+| `--keep-token` | Behält den vorhandenen `/etc/screentime/token` auf dem Zielrechner (ideal für Updates oder weitere Benutzer; bricht ab, falls dort noch kein Token existiert) |
+| `--enable-pam` | Aktiviert den Fail-Open PAM-Login-Blocker in `/etc/pam.d/system-login` (Arch/CachyOS) bzw. `/etc/pam.d/common-account` (Ubuntu) inkl. `.bak`-Backup (idempotent) |
+| `--count-tty` | Zählt zusätzlich Textkonsolen (TTY) als Bildschirmzeit (Standard: `false`) |
+| `--binary <pfad>` | Verwendet ein bestimmtes `screentime-agent`-Binary statt des Standard-Pfads |
+| `--skip-build` | Deaktiviert den automatischen Build, falls das passende Binary lokal fehlt |
+| `-p`, `--port <port>` | Abweichender SSH-Port (Standard: `22`) |
+| `-h`, `--help` | Zeigt die Hilfe an |
 
 ### Option B: Lokale Installation auf dem Kinderrechner
 
