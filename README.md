@@ -138,17 +138,75 @@ Für Updates oder weitere Benutzer auf einem bereits eingerichteten Rechner (beh
 
 ## Home-Assistant-Integration (inkl. optionaler Family-Link-Kopplung)
 
-Über dedizierte API-Tokens (erstellbar unter **Einstellungen → API-Tokens**) bietet der Server eine Home-Assistant-kompatible JSON-REST-API (`/api/v1/admin/profiles`, `/bonus`, `/lock`, `/unlock`):
+Über dedizierte API-Tokens (erstellbar unter **Einstellungen → API-Tokens**) bietet der Server eine Home-Assistant-kompatible JSON-REST-API (`/api/v1/admin/profiles`, `/bonus`, `/lock`, `/unlock`).
 
-1. In der Web-UI unter **Einstellungen** einen API-Token (z. B. `Home Assistant`) erstellen.
-2. In Home Assistants `secrets.yaml` hinterlegen:
+### Einrichtung Schritt für Schritt
+
+1. **API-Token erstellen:** In der ScreenTime-Web-UI unter **Einstellungen → API-Tokens** einen Token (z. B. `Home Assistant`) anlegen und kopieren.
+2. **Secret in Home Assistant hinterlegen:** In der `secrets.yaml` von Home Assistant eintragen:
    ```yaml
    screentime_auth_header: "Bearer <DEIN-API-TOKEN>"
    ```
-3. Vorlage [deploy/homeassistant/screentime.yaml](deploy/homeassistant/screentime.yaml) in Home Assistant übernehmen und die Profil-ID anpassen.
-   * Enthält Sensoren für Restzeit, Verbrauch, 7-Tage-Verlauf (`history_7d` inkl. `by_client`), Status, Aktiv- und Sperrzustand.
-   * Enthält fertige Dashboard-Vorlagen für ein gestapeltes 7-Tage-Diagramm (ApexCharts Card via HACS oder nativ per Markdown-Karte).
-   * Enthält `rest_command`-Aktionen für `+15m`, `Sperren`, `Entsperren` sowie ein idempotentes `set_min`-Beispiel, um z. B. Android-Zeiten aus einer Home-Assistant-Family-Link-Integration automatisch auf das Linux-Tagesbudget anzurechnen.
+3. **Packages aktivieren:** In der `configuration.yaml` von Home Assistant (falls noch nicht vorhanden) ergänzen:
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+4. **Package einbinden:** Die Vorlage [deploy/homeassistant/screentime.yaml](deploy/homeassistant/screentime.yaml) nach `config/packages/screentime.yaml` kopieren und anpassen:
+   * Profil-ID (`lisa`) für jedes gewünschte Kind-Profil duplizieren/anpassen.
+   * Server-URL anpassen: `https://screentime.example.com` – oder direkt `http://screentime:8080`, falls Home Assistant und ScreenTime im selben Podman-/Docker-Netzwerk (`proxy`) laufen.
+5. **Home Assistant neu starten:** Danach stehen pro Kind Sensoren (`restzeit`, `verbraucht`, `7_tage` inkl. `history_7d`/`by_client`, `status`), Binary-Sensoren (`aktiv`, `gesperrt`), Skripte (`plus_15`, `lock`, `unlock`) sowie `rest_command`-Aktionen (inkl. idempotentem `set_min` für eine optionale Family-Link-Kopplung) bereit.
+
+### Beispiel-Dashboard-Karte (100 % nativ ohne HACS)
+
+In Home Assistant über **Dashboard bearbeiten → Karte hinzufügen → Manuell** einfügen (für weitere Kinder einfach `lisa` ersetzen; ein Beispiel für ein gestapeltes 7-Tage-Säulendiagramm mit HACS `apexcharts-card` steht ebenfalls in [deploy/homeassistant/screentime.yaml](deploy/homeassistant/screentime.yaml)):
+
+```yaml
+type: vertical-stack
+cards:
+  - type: entities
+    title: Bildschirmzeit · Lisa
+    entities:
+      - entity: sensor.screentime_lisa_restzeit
+        name: Restzeit heute
+      - entity: sensor.screentime_lisa_verbraucht
+        name: Verbraucht heute
+      - entity: binary_sensor.screentime_lisa_aktiv
+        name: Aktiv am PC
+      - entity: binary_sensor.screentime_lisa_gesperrt
+        name: Gesperrt
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: +15 Min
+        icon: mdi:clock-plus-outline
+        tap_action:
+          action: perform-action
+          perform_action: script.screentime_lisa_plus_15
+      - type: button
+        name: Sperren
+        icon: mdi:lock
+        tap_action:
+          action: perform-action
+          perform_action: script.screentime_lisa_lock
+      - type: button
+        name: Entsperren
+        icon: mdi:lock-open-variant
+        tap_action:
+          action: perform-action
+          perform_action: script.screentime_lisa_unlock
+  - type: markdown
+    content: |
+      {% set s = 'sensor.screentime_lisa_7_tage' %}
+      {% set hist = state_attr(s, 'history_7d') or [] %}
+      **Letzte 7 Tage:** {{ states(s) }} Min · **Ø/Tag:** {{ state_attr(s, 'week_avg_min') or 0 }} Min
+
+      | Tag | Gesamt | Rechner |
+      | --- | ---: | --- |
+      {% for d in hist -%}
+      | {{ d.date }} ({{ d.weekday }}) | **{{ d.total_min }} Min** | {% if d.by_client %}{% for name, mins in d.by_client.items() %}{{ name }}: {{ mins }}m{% if not loop.last %}, {% endif %}{% endfor %}{% else %}–{% endif %} |
+      {% endfor %}
+```
 
 ## Lizenz, Datenschutz & Haftungsausschluss
 
