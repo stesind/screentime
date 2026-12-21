@@ -353,6 +353,12 @@ func TestAdminRESTAPIForHomeAssistant(t *testing.T) {
 	if !ok || !lisa.Allowed || lisa.RemainingMin != 60 {
 		t.Fatalf("unexpected lisa status: %+v", lisa)
 	}
+	if len(lisa.History7d) != 7 {
+		t.Fatalf("expected 7 days in history_7d, got %d", len(lisa.History7d))
+	}
+	if lisa.History7d[6].Date != "2026-12-21" {
+		t.Fatalf("expected last history_7d entry to be today 2026-12-21, got %q", lisa.History7d[6].Date)
+	}
 
 	// 4. Relative bonus (+15m) -> 75m remaining.
 	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/admin/profiles/lisa/bonus", strings.NewReader(`{"delta_min":15}`))

@@ -11,26 +11,37 @@ import (
 	"github.com/stesind/screentime/internal/policy"
 )
 
+// AdminDayHistory holds one day's total and per-computer usage (in minutes) for Home Assistant charts.
+type AdminDayHistory struct {
+	Date     string         `json:"date"`
+	Weekday  string         `json:"weekday"`
+	TotalMin int            `json:"total_min"`
+	ByClient map[string]int `json:"by_client"`
+}
+
 // AdminProfileStatus is the Home-Assistant-friendly JSON representation of one child profile.
 type AdminProfileStatus struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Allowed         bool       `json:"allowed"`
-	Status          string     `json:"status"` // "active", "idle", "locked", "outside_window", "limit_reached", "day_blocked"
-	Reason          string     `json:"reason"`
-	ManuallyLocked  bool       `json:"manually_locked"`
-	LockedUntil     *time.Time `json:"locked_until"`
-	Active          bool       `json:"active"`
-	ActiveClients   []string   `json:"active_clients"`
-	OnlineClients   []string   `json:"online_clients"`
-	UsedSec         int        `json:"used_sec"`
-	UsedMin         int        `json:"used_min"`
-	DailyLimitSec   int        `json:"daily_limit_sec"` // -1 = unlimited
-	DailyLimitMin   int        `json:"daily_limit_min"` // -1 = unlimited
-	BonusMinToday   int        `json:"bonus_min_today"`
-	RemainingSec    int        `json:"remaining_sec"` // -1 = unlimited
-	RemainingMin    int        `json:"remaining_min"` // -1 = unlimited
-	NextWindowStart string     `json:"next_window_start"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Allowed         bool              `json:"allowed"`
+	Status          string            `json:"status"` // "active", "idle", "locked", "outside_window", "limit_reached", "day_blocked"
+	Reason          string            `json:"reason"`
+	ManuallyLocked  bool              `json:"manually_locked"`
+	LockedUntil     *time.Time        `json:"locked_until"`
+	Active          bool              `json:"active"`
+	ActiveClients   []string          `json:"active_clients"`
+	OnlineClients   []string          `json:"online_clients"`
+	UsedSec         int               `json:"used_sec"`
+	UsedMin         int               `json:"used_min"`
+	DailyLimitSec   int               `json:"daily_limit_sec"` // -1 = unlimited
+	DailyLimitMin   int               `json:"daily_limit_min"` // -1 = unlimited
+	BonusMinToday   int               `json:"bonus_min_today"`
+	RemainingSec    int               `json:"remaining_sec"` // -1 = unlimited
+	RemainingMin    int               `json:"remaining_min"` // -1 = unlimited
+	NextWindowStart string            `json:"next_window_start"`
+	WeekTotalMin    int               `json:"week_total_min"`
+	WeekAvgMin      int               `json:"week_avg_min"`
+	History7d       []AdminDayHistory `json:"history_7d"`
 }
 
 // AdminProfilesResponse is returned by GET /api/v1/admin/profiles.
@@ -57,7 +68,7 @@ func (s *Server) authenticateAdminAPI(r *http.Request) (*APIToken, bool) {
 	return tok, true
 }
 
-func toAdminProfileStatus(st ProfileDashboardState, loc *time.Location, now time.Time) AdminProfileStatus {
+func toAdminProfileStatus(st ProfileDashboardState, series []DayUsageSummary, loc *time.Location, now time.Time) AdminProfileStatus {
 	dec := st.Decision
 	manualLocked := st.Profile.LockedUntil != nil && now.Before(*st.Profile.LockedUntil)
 
@@ -106,6 +117,34 @@ func toAdminProfileStatus(st ProfileDashboardState, loc *time.Location, now time
 		}
 	}
 
+	history := make([]AdminDayHistory, 0, len(series))
+	weekTotalSec := 0
+	for _, d := range series {
+		weekTotalSec += d.TotalSec
+		byClient := make(map[string]int, len(d.Clients))
+		for _, cu := range d.Clients {
+			byClient[cu.ClientName] += (cu.UsedSec + 59) / 60
+		}
+		totalMin := 0
+		if d.TotalSec > 0 {
+			totalMin = (d.TotalSec + 59) / 60
+		}
+		history = append(history, AdminDayHistory{
+			Date:     d.Date,
+			Weekday:  policy.WeekdayKey(d.Time.Weekday()),
+			TotalMin: totalMin,
+			ByClient: byClient,
+		})
+	}
+	weekTotalMin := 0
+	weekAvgMin := 0
+	if weekTotalSec > 0 {
+		weekTotalMin = (weekTotalSec + 59) / 60
+		if len(series) > 0 {
+			weekAvgMin = ((weekTotalSec / len(series)) + 59) / 60
+		}
+	}
+
 	return AdminProfileStatus{
 		ID:              st.Profile.ID,
 		Name:            st.Profile.Name,
@@ -125,6 +164,9 @@ func toAdminProfileStatus(st ProfileDashboardState, loc *time.Location, now time
 		RemainingSec:    dec.RemainingSec,
 		RemainingMin:    remMin,
 		NextWindowStart: dec.NextWindowStart,
+		WeekTotalMin:    weekTotalMin,
+		WeekAvgMin:      weekAvgMin,
+		History7d:       history,
 	}
 }
 
@@ -139,10 +181,11 @@ func (s *Server) handleAdminProfilesList(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
+	weekly, _, _ := s.store.GetRecentUsageByProfile(s.loc, now, 7)
 	ver, _ := s.store.PolicyVersion()
 	profiles := make(map[string]AdminProfileStatus, len(states))
 	for _, st := range states {
-		profiles[st.Profile.ID] = toAdminProfileStatus(st, s.loc, now)
+		profiles[st.Profile.ID] = toAdminProfileStatus(st, weekly[st.Profile.ID], s.loc, now)
 	}
 	writeJSON(w, http.StatusOK, AdminProfilesResponse{
 		Date:          now.Format("2006-01-02"),
@@ -157,9 +200,10 @@ func (s *Server) getSingleAdminProfileStatus(id string, now time.Time) (AdminPro
 	if err != nil {
 		return AdminProfileStatus{}, false, err
 	}
+	weekly, _, _ := s.store.GetRecentUsageByProfile(s.loc, now, 7)
 	for _, st := range states {
 		if st.Profile.ID == id {
-			return toAdminProfileStatus(st, s.loc, now), true, nil
+			return toAdminProfileStatus(st, weekly[st.Profile.ID], s.loc, now), true, nil
 		}
 	}
 	return AdminProfileStatus{}, false, nil

@@ -5,7 +5,8 @@
 # 2. In Home Assistants secrets.yaml eintragen:
 #      screentime_auth_header: "Bearer <DEIN-API-TOKEN>"
 # 3. Diese Datei als Package einbinden (z. B. packages/screentime.yaml) oder die
-#    Abschnitte in deine configuration.yaml uebernehmen und die Profil-ID ("lisa") anpassen.
+#    Abschnitte in deine configuration.yaml uebernehmen und die Profil-ID ("lisa") sowie
+#    die Server-URL anpassen.
 
 rest:
   - resource: "https://screentime.example.com/api/v1/admin/profiles"
@@ -31,6 +32,9 @@ rest:
           - active_clients
           - online_clients
           - next_window_start
+          - week_total_min
+          - week_avg_min
+          - history_7d
 
       - name: "ScreenTime Lisa Verbraucht"
         unique_id: screentime_lisa_used_min
@@ -38,6 +42,17 @@ rest:
         unit_of_measurement: "min"
         state_class: total_increasing
         icon: mdi:clock-outline
+
+      - name: "ScreenTime Lisa 7 Tage"
+        unique_id: screentime_lisa_week_total_min
+        value_template: "{{ value_json.profiles.lisa.week_total_min }}"
+        unit_of_measurement: "min"
+        icon: mdi:chart-bar
+        json_attributes_path: "$.profiles.lisa"
+        json_attributes:
+          - week_avg_min
+          - daily_limit_min
+          - history_7d
 
       - name: "ScreenTime Lisa Status"
         unique_id: screentime_lisa_status
@@ -126,6 +141,78 @@ script:
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.screentime_lisa_restzeit
+
+# ---------------------------------------------------------------------------
+# Dashboard-Diagramm (7 Tage mit farbigen Rechner-Schichten, Family-Link-Stil)
+# ---------------------------------------------------------------------------
+# Option A (empfohlen, ueber HACS "ApexCharts Card"):
+# Gestapeltes Saeulendiagramm (aeltester Tag links -> Heute rechts) mit farbiger
+# Schicht pro Rechner. Trage unten pro Kinderrechner eine Series mit dessen Namen ein:
+#
+# type: custom:apexcharts-card
+# header:
+#   show: true
+#   title: "Lisa – Letzte 7 Tage (Min)"
+#   show_states: false
+# chart_type: line
+# graph_span: 7d
+# span:
+#   end: day
+# apex_config:
+#   chart:
+#     stacked: true
+#     height: 220
+#   plotOptions:
+#     bar:
+#       borderRadius: 6
+#       columnWidth: "55%"
+#   xaxis:
+#     type: datetime
+#     labels:
+#       format: "ddd"
+#   yaxis:
+#     min: 0
+#     labels:
+#       formatter: |
+#         EVAL:function(val) { return Math.round(val) + "m"; }
+#   legend:
+#     show: true
+#     position: bottom
+# series:
+#   - entity: sensor.screentime_lisa_7_tage
+#     name: "Oben-PC"
+#     type: column
+#     color: "#3b82f6"
+#     data_generator: |
+#       const hist = entity.attributes.history_7d || [];
+#       return hist.map((d) => [new Date(d.date + 'T12:00:00').getTime(), (d.by_client && d.by_client['Oben-PC']) || 0]);
+#   - entity: sensor.screentime_lisa_7_tage
+#     name: "Laptop"
+#     type: column
+#     color: "#10b981"
+#     data_generator: |
+#       const hist = entity.attributes.history_7d || [];
+#       return hist.map((d) => [new Date(d.date + 'T12:00:00').getTime(), (d.by_client && d.by_client['Laptop']) || 0]);
+#
+# ---------------------------------------------------------------------------
+# Option B (100 % nativ ohne HACS – Standard Markdown-Karte im Dashboard):
+#
+# type: markdown
+# title: "Lisa – Letzte 7 Tage"
+# content: |
+#   {% set s = 'sensor.screentime_lisa_7_tage' %}
+#   {% set hist = state_attr(s, 'history_7d') or [] %}
+#   **Gesamt:** {{ states(s) }} Min · **Ø/Tag:** {{ state_attr(s, 'week_avg_min') or 0 }} Min
+#
+#   | Tag | Gesamt | Rechner |
+#   | --- | ---: | --- |
+#   {% for d in hist -%}
+#   {% set pcs = [] -%}
+#   {% for name, mins in (d.by_client or {}).items() -%}
+#     {% set _ = pcs.append(name ~ ': ' ~ mins ~ 'm') -%}
+#   {% endfor -%}
+#   | {{ d.date }} ({{ d.weekday }}) | **{{ d.total_min }} Min** | {{ pcs | join(', ') if pcs else '–' }} |
+#   {% endfor %}
 
 # ---------------------------------------------------------------------------
 # Optionales Beispiel: Kopplung mit Google Family Link (z. B. via HACS)
