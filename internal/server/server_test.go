@@ -489,3 +489,93 @@ func TestI18nCatalogParityAndLanguageSwitch(t *testing.T) {
 		t.Fatalf("expected English setup page when en cookie is set")
 	}
 }
+
+func TestWeeklyUsageChartMultiClient(t *testing.T) {
+	loc := time.FixedZone("CET", 3600)
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, loc)
+	srv, store := newTestServer(t, now)
+
+	hash, _ := HashPassword("Geheim1234!")
+	_ = store.CreateAdmin("admin", hash)
+	admin, _ := store.GetAdminByUsername("admin")
+	rawSess, _, _ := store.CreateWebSession(admin.ID)
+
+	if _, err := store.SaveProfile(Profile{
+		ID:             "tim",
+		Name:           "Tim",
+		GraceMinutes:   2,
+		DailyLimitsMin: map[string]int{"mon": 90},
+	}, true); err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+
+	c1, _, _ := store.CreateClient("Oben-PC")
+	c2, _, _ := store.CreateClient("Laptop")
+	_, _ = store.UpsertClientMapping(c1.ID, "tim", "tim")
+	_, _ = store.UpsertClientMapping(c2.ID, "tim", "tim")
+
+	// Record usage across 2 different days and 2 different computers.
+	_, _ = store.RecordHeartbeat(c1.ID, protocol.HeartbeatRequest{
+		Date:     "2026-12-20",
+		UsageSec: map[string]int{"tim": 1800}, // 30m yesterday on Oben-PC
+	}, loc, now.AddDate(0, 0, -1))
+	_, _ = store.RecordHeartbeat(c1.ID, protocol.HeartbeatRequest{
+		Date:     "2026-12-21",
+		UsageSec: map[string]int{"tim": 2400}, // 40m today on Oben-PC
+	}, loc, now)
+	_, _ = store.RecordHeartbeat(c2.ID, protocol.HeartbeatRequest{
+		Date:     "2026-12-21",
+		UsageSec: map[string]int{"tim": 1200}, // 20m today on Laptop
+	}, loc, now)
+
+	// Old day outside 7-day window must be excluded.
+	_, _ = store.RecordHeartbeat(c1.ID, protocol.HeartbeatRequest{
+		Date:     "2026-12-10",
+		UsageSec: map[string]int{"tim": 3600},
+	}, loc, now.AddDate(0, 0, -11))
+
+	weekly, _, err := store.GetRecentUsageByProfile(loc, now, 7)
+	if err != nil {
+		t.Fatalf("GetRecentUsageByProfile: %v", err)
+	}
+	series := weekly["tim"]
+	if len(series) != 7 {
+		t.Fatalf("expected 7 days, got %d", len(series))
+	}
+	// Day index 5 = 2026-12-20 (1800s), Day index 6 = 2026-12-21 (3600s across 2 PCs).
+	if series[5].TotalSec != 1800 || len(series[5].Clients) != 1 {
+		t.Fatalf("unexpected yesterday summary: %+v", series[5])
+	}
+	if series[6].TotalSec != 3600 || len(series[6].Clients) != 2 {
+		t.Fatalf("unexpected today summary: %+v", series[6])
+	}
+
+	// Render dashboard and verify chart markup, both PC colors, and legend appear cleanly (no ZgotmplZ!).
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: rawSess})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	html := string(bodyBytes)
+	if strings.Contains(html, "ZgotmplZ") {
+		t.Fatal("template escaping bug (ZgotmplZ) in dashboard chart HTML")
+	}
+	for _, want := range []string{`class="week-chart"`, `class="fl-chart"`, "Oben-PC", "Laptop", "bar-c0", "bar-c1", `data-chart-day="0"`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("expected %q in rendered dashboard HTML", want)
+		}
+	}
+	// Yesterday (2026-12-20) must appear BEFORE today (2026-12-21, rightmost column) inside the chart bars.
+	barsStart := strings.Index(html, `class="week-bars"`)
+	chartHTML := html[barsStart:]
+	posToday := strings.Index(chartHTML, "21.12.2026")
+	posYesterday := strings.Index(chartHTML, "20.12.2026")
+	if posToday < 0 || posYesterday < 0 || posYesterday >= posToday {
+		t.Fatalf("expected yesterday (left) before today (right) in week-bars, posYesterday=%d posToday=%d", posYesterday, posToday)
+	}
+}

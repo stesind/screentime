@@ -81,6 +81,75 @@
       {{end}}
       <a href="/profiles/{{.ID}}" class="btn" style="flex:0 0 auto;width:auto">{{$.T "dash.btn_schedule"}}</a>
     </div>
+
+    {{if .WeekDays}}
+    <div class="week-chart" data-week-chart aria-label="{{$.T "dash.week_heading"}}">
+      <div class="week-chart-head">
+        <div>
+          <span class="week-chart-title">{{$.T "dash.week_heading"}}</span>
+          <span class="muted"> · {{.WeekAvgLabel}}</span>
+        </div>
+        <span class="muted">{{.WeekTotalLabel}}</span>
+      </div>
+
+      <div class="fl-chart">
+        <div class="fl-plot">
+          <div class="fl-grid" aria-hidden="true">
+            <div class="fl-grid-line fl-grid-top"></div>
+            <div class="fl-grid-line fl-grid-mid"></div>
+            <div class="fl-grid-line fl-grid-bot"></div>
+            {{if gt .WeekLimitPct 0}}
+            <div class="fl-limit-line" style="bottom: {{.WeekLimitPct}}%" title="{{.WeekLimitLabel}}"></div>
+            {{end}}
+          </div>
+          <div class="week-bars">
+            {{range $idx, $d := .WeekDays}}
+            <button type="button" class="week-col {{if $d.IsToday}}is-today is-selected{{end}}"
+                    data-chart-day="{{$idx}}"
+                    aria-pressed="{{if $d.IsToday}}true{{else}}false{{end}}"
+                    title="{{$d.DetailSummary}}">
+              <span class="week-val">{{if $d.HasUsage}}{{$d.TotalShort}}{{end}}</span>
+              <span class="week-track">
+                {{range $d.Segments}}
+                <span class="week-seg {{.ColorClass}}" style="height: {{.HeightPct}}%" title="{{.Tooltip}}"></span>
+                {{end}}
+              </span>
+              <span class="week-day">{{$d.DayLabel}}</span>
+            </button>
+            {{end}}
+          </div>
+        </div>
+        <div class="fl-yaxis" aria-hidden="true">
+          <span>{{.WeekYTopLabel}}</span>
+          <span>{{.WeekYMidLabel}}</span>
+          <span>0</span>
+        </div>
+      </div>
+
+      <div class="week-details">
+        {{range $idx, $d := .WeekDays}}
+        <div class="week-detail-panel {{if $d.IsToday}}is-active{{end}}" data-chart-panel="{{$idx}}">
+          <div class="week-detail-summary">{{$d.DetailSummary}}</div>
+          {{if $d.DetailSegments}}
+          <div class="week-detail-items">
+            {{range $d.DetailSegments}}
+            <span class="legend-item"><span class="legend-dot {{.ColorClass}}"></span>{{.ClientName}}: <strong>{{.Duration}}</strong></span>
+            {{end}}
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+      </div>
+
+      {{if .WeekLegend}}
+      <div class="week-legend">
+        {{range .WeekLegend}}
+        <span class="legend-item"><span class="legend-dot {{.ColorClass}}"></span>{{.ClientName}}</span>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+    {{end}}
   </section>
   {{end}}
 </div>

@@ -61,6 +61,22 @@ if ('serviceWorker' in navigator) {
 })();
 
 document.addEventListener('click', (e) => {
+  const dayBtn = e.target.closest('[data-chart-day]');
+  if (dayBtn) {
+    const chart = dayBtn.closest('[data-week-chart]');
+    if (!chart) return;
+    const idx = dayBtn.getAttribute('data-chart-day');
+    chart.querySelectorAll('[data-chart-day]').forEach((b) => {
+      const sel = b.getAttribute('data-chart-day') === idx;
+      b.classList.toggle('is-selected', sel);
+      b.setAttribute('aria-pressed', sel ? 'true' : 'false');
+    });
+    chart.querySelectorAll('[data-chart-panel]').forEach((p) => {
+      p.classList.toggle('is-active', p.getAttribute('data-chart-panel') === idx);
+    });
+    return;
+  }
+
   const pwBtn = e.target.closest('[data-pw-toggle]');
   if (pwBtn) {
     const input = document.getElementById(pwBtn.getAttribute('data-pw-toggle'));

@@ -365,6 +365,31 @@ type chipView struct {
 	Online bool
 }
 
+type chartSegmentView struct {
+	ClientName string
+	ColorClass string
+	HeightPct  int
+	Tooltip    string
+	Duration   string
+}
+
+type chartDayView struct {
+	DayLabel       string
+	DateLabel      string
+	TotalShort     string
+	TotalLong      string
+	IsToday        bool
+	HasUsage       bool
+	Segments       []chartSegmentView
+	DetailSummary  string
+	DetailSegments []chartSegmentView
+}
+
+type chartLegendItem struct {
+	ClientName string
+	ColorClass string
+}
+
 type dashboardCardView struct {
 	ID                string
 	Name              string
@@ -381,6 +406,15 @@ type dashboardCardView struct {
 	NoDailyLimitLabel string
 	IsManuallyLocked  bool
 	Chips             []chipView
+	WeekDays          []chartDayView
+	WeekHasUsage      bool
+	WeekTotalLabel    string
+	WeekAvgLabel      string
+	WeekYTopLabel     string
+	WeekYMidLabel     string
+	WeekLimitPct      int
+	WeekLimitLabel    string
+	WeekLegend        []chartLegendItem
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, ws *WebSession) {
@@ -393,9 +427,23 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, ws *Web
 		return
 	}
 
+	weeklyByProfile, allClients, err := s.store.GetRecentUsageByProfile(s.loc, now, 7)
+	if err != nil {
+		s.logger.Printf("weekly usage error: %v", err)
+		weeklyByProfile = map[string][]DayUsageSummary{}
+	}
+
+	// Stable color slot per client computer (0..7) so every PC has the same color across all children.
+	clientColorIdx := make(map[string]int, len(allClients))
+	for i, c := range allClients {
+		clientColorIdx[c.ID] = i % 8
+	}
+
 	cards := make([]dashboardCardView, 0, len(states))
 	for _, st := range states {
-		cards = append(cards, buildDashboardCard(lang, st, now))
+		card := buildDashboardCard(lang, st, now)
+		populateWeeklyChart(lang, &card, st, weeklyByProfile[st.Profile.ID], clientColorIdx, now)
+		cards = append(cards, card)
 	}
 
 	dayLabel := weekdayLabel(lang, policy.WeekdayKey(now.Weekday()))
@@ -510,6 +558,148 @@ func buildDashboardCard(lang string, st ProfileDashboardState, now time.Time) da
 		IsManuallyLocked:  manualLocked,
 		Chips:             chips,
 	}
+}
+
+func formatShortDuration(lang string, sec int) string {
+	if sec <= 0 {
+		return ""
+	}
+	mins := (sec + 59) / 60
+	h := mins / 60
+	m := mins % 60
+	if h > 0 {
+		if m == 0 {
+			return fmt.Sprintf("%dh", h)
+		}
+		return fmt.Sprintf("%dh%02d", h, m)
+	}
+	return fmt.Sprintf("%dm", m)
+}
+
+func niceChartScaleSec(maxSec int) int {
+	mins := (maxSec + 59) / 60
+	switch {
+	case mins <= 60:
+		return 60 * 60
+	case mins <= 120:
+		return 120 * 60
+	case mins <= 180:
+		return 180 * 60
+	case mins <= 240:
+		return 240 * 60
+	default:
+		// Round up to next even multiple of 2 hours so midpoint is a whole hour.
+		hours := (mins + 119) / 120 * 2
+		return hours * 3600
+	}
+}
+
+func populateWeeklyChart(lang string, card *dashboardCardView, st ProfileDashboardState, series []DayUsageSummary, colorIdx map[string]int, now time.Time) {
+	if len(series) == 0 {
+		return
+	}
+	todayStr := now.Format("2006-01-02")
+
+	rawMaxSec := 0
+	totalWeekSec := 0
+	seenLegend := map[string]bool{}
+	var legend []chartLegendItem
+
+	// Include mapped clients in legend even if 0 usage yet, plus any historical clients with usage.
+	for _, m := range st.MappedClients {
+		if !seenLegend[m.ClientID] {
+			seenLegend[m.ClientID] = true
+			legend = append(legend, chartLegendItem{
+				ClientName: m.ClientName,
+				ColorClass: fmt.Sprintf("bar-c%d", colorIdx[m.ClientID]),
+			})
+		}
+	}
+
+	for _, d := range series {
+		if d.TotalSec > rawMaxSec {
+			rawMaxSec = d.TotalSec
+		}
+		totalWeekSec += d.TotalSec
+		for _, cu := range d.Clients {
+			if !seenLegend[cu.ClientID] {
+				seenLegend[cu.ClientID] = true
+				legend = append(legend, chartLegendItem{
+					ClientName: cu.ClientName,
+					ColorClass: fmt.Sprintf("bar-c%d", colorIdx[cu.ClientID]),
+				})
+			}
+		}
+	}
+
+	if st.Decision.DailyLimitSec > rawMaxSec && st.Decision.DailyLimitSec <= 8*3600 {
+		rawMaxSec = st.Decision.DailyLimitSec
+	}
+	scaleSec := niceChartScaleSec(rawMaxSec)
+
+	// Build columns oldest (LEFT, index 0) -> TODAY (RIGHT, index 6).
+	days := make([]chartDayView, 0, len(series))
+	for _, d := range series {
+		segs := make([]chartSegmentView, 0, len(d.Clients))
+		usedPctSum := 0
+		for _, cu := range d.Clients {
+			pct := (cu.UsedSec * 100) / scaleSec
+			if pct < 3 && cu.UsedSec > 0 {
+				pct = 3
+			}
+			if usedPctSum+pct > 100 {
+				pct = 100 - usedPctSum
+			}
+			if pct <= 0 {
+				continue
+			}
+			usedPctSum += pct
+			idx := colorIdx[cu.ClientID]
+			dur := formatDurationLocalized(lang, cu.UsedSec)
+			segs = append(segs, chartSegmentView{
+				ClientName: cu.ClientName,
+				ColorClass: fmt.Sprintf("bar-c%d", idx),
+				HeightPct:  pct,
+				Tooltip:    fmt.Sprintf("%s: %s", cu.ClientName, dur),
+				Duration:   dur,
+			})
+		}
+		dayKey := policy.WeekdayKey(d.Time.Weekday())
+		dayShort := T(lang, "weekday_short."+dayKey)
+		dateLabel := formatDateLocalized(lang, d.Time)
+		totalLong := formatDurationLocalized(lang, d.TotalSec)
+		detailSummary := fmt.Sprintf("%s, %s · %s", dayShort, dateLabel, totalLong)
+		if d.TotalSec == 0 {
+			detailSummary = fmt.Sprintf("%s, %s · %s", dayShort, dateLabel, T(lang, "dash.week_day_empty"))
+		}
+		days = append(days, chartDayView{
+			DayLabel:       dayShort,
+			DateLabel:      dateLabel,
+			TotalShort:     formatShortDuration(lang, d.TotalSec),
+			TotalLong:      totalLong,
+			IsToday:        d.Date == todayStr,
+			HasUsage:       d.TotalSec > 0,
+			Segments:       segs,
+			DetailSummary:  detailSummary,
+			DetailSegments: segs,
+		})
+	}
+
+	avgSec := totalWeekSec / len(series)
+	card.WeekDays = days
+	card.WeekHasUsage = totalWeekSec > 0
+	card.WeekTotalLabel = T(lang, "dash.week_total", formatDurationLocalized(lang, totalWeekSec))
+	card.WeekAvgLabel = T(lang, "dash.week_avg", formatDurationLocalized(lang, avgSec))
+	card.WeekYTopLabel = formatShortDuration(lang, scaleSec)
+	card.WeekYMidLabel = formatShortDuration(lang, scaleSec/2)
+	if st.Decision.DailyLimitSec > 0 && st.Decision.DailyLimitSec <= scaleSec {
+		pct := (st.Decision.DailyLimitSec * 100) / scaleSec
+		if pct > 0 && pct <= 100 {
+			card.WeekLimitPct = pct
+			card.WeekLimitLabel = T(lang, "dash.week_limit_line", formatShortDuration(lang, st.Decision.DailyLimitSec))
+		}
+	}
+	card.WeekLegend = legend
 }
 
 // --- Quick Actions (Bonus / Lock / Unlock) ---

@@ -92,6 +92,21 @@ type ProfileDashboardState struct {
 	MappedClients []ClientMapping
 }
 
+// ClientDayUsage holds one computer's usage on a specific date for one child profile.
+type ClientDayUsage struct {
+	ClientID   string
+	ClientName string
+	UsedSec    int
+}
+
+// DayUsageSummary aggregates all computers' usage for one profile on one date.
+type DayUsageSummary struct {
+	Date     string
+	Time     time.Time
+	TotalSec int
+	Clients  []ClientDayUsage
+}
+
 // Store wraps SQLite persistence for screentime-server.
 type Store struct {
 	db *sql.DB
@@ -1200,6 +1215,86 @@ func (s *Store) GetDashboardStates(loc *time.Location, now time.Time) ([]Profile
 		})
 	}
 	return states, nil
+}
+
+// GetRecentUsageByProfile returns the last `days` local calendar days (oldest -> newest, ending at now's local date)
+// of per-computer usage for every profile, plus a deterministic ordered list of all client IDs seen or configured.
+func (s *Store) GetRecentUsageByProfile(loc *time.Location, now time.Time, days int) (map[string][]DayUsageSummary, []Client, error) {
+	if days < 1 {
+		days = 7
+	}
+	localNow := now.In(loc)
+	todayMidnight := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	startDay := todayMidnight.AddDate(0, 0, -(days - 1))
+	startStr := startDay.Format("2006-01-02")
+	endStr := todayMidnight.Format("2006-01-02")
+
+	clients, err := s.ListClients()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	rows, err := s.db.Query(`
+		SELECT u.profile_id, u.date, u.client_id, c.name, u.used_sec
+		FROM client_usage u
+		JOIN clients c ON c.id = u.client_id
+		WHERE u.date >= ? AND u.date <= ? AND u.used_sec > 0
+		ORDER BY u.date ASC, c.name COLLATE NOCASE ASC`,
+		startStr, endStr,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	// profileID -> date -> []ClientDayUsage
+	raw := map[string]map[string][]ClientDayUsage{}
+	for rows.Next() {
+		var pid, dateStr, cid, cname string
+		var sec int
+		if err := rows.Scan(&pid, &dateStr, &cid, &cname, &sec); err != nil {
+			return nil, nil, err
+		}
+		if raw[pid] == nil {
+			raw[pid] = map[string][]ClientDayUsage{}
+		}
+		raw[pid][dateStr] = append(raw[pid][dateStr], ClientDayUsage{
+			ClientID:   cid,
+			ClientName: cname,
+			UsedSec:    sec,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	profiles, err := s.ListProfiles()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	result := make(map[string][]DayUsageSummary, len(profiles))
+	for _, p := range profiles {
+		series := make([]DayUsageSummary, 0, days)
+		byDate := raw[p.ID]
+		for i := 0; i < days; i++ {
+			d := startDay.AddDate(0, 0, i)
+			ds := d.Format("2006-01-02")
+			entries := byDate[ds]
+			total := 0
+			for _, e := range entries {
+				total += e.UsedSec
+			}
+			series = append(series, DayUsageSummary{
+				Date:     ds,
+				Time:     d,
+				TotalSec: total,
+				Clients:  entries,
+			})
+		}
+		result[p.ID] = series
+	}
+	return result, clients, nil
 }
 
 // --- Admin API Tokens (Home Assistant / Automations) ---

@@ -583,6 +583,239 @@ h3 {
   font-size: 1rem;
 }
 
+/* 7-day stacked usage chart (Family Link style) */
+.week-chart {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.week-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.5rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.84rem;
+}
+
+.week-chart-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fl-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.fl-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.fl-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 1.25rem;
+  height: 108px;
+  pointer-events: none;
+}
+
+.fl-grid-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--border);
+}
+
+.fl-grid-top { top: 0; }
+.fl-grid-mid { top: 50%; }
+.fl-grid-bot { bottom: 0; }
+
+.fl-limit-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1.5px dashed var(--warn);
+  opacity: 0.85;
+  z-index: 2;
+}
+
+.fl-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: 0.85rem;
+  padding-bottom: 1.4rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-align: right;
+  min-width: 2rem;
+  user-select: none;
+}
+
+.week-bars {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.25rem;
+  align-items: end;
+}
+
+.week-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.week-val {
+  font-size: 0.68rem;
+  color: var(--muted);
+  height: 1rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+
+.week-col.is-selected .week-val {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.week-track {
+  width: 100%;
+  max-width: 24px;
+  height: 108px;
+  border-radius: 7px 7px 3px 3px;
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+  background: transparent;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.week-col:not(.is-selected) .week-seg {
+  opacity: 0.78;
+}
+
+.week-col:hover .week-seg,
+.week-col.is-selected .week-seg {
+  opacity: 1;
+}
+
+.week-seg {
+  width: 100%;
+  min-height: 3px;
+  transition: opacity 0.15s;
+}
+
+.week-seg:last-child {
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+}
+
+.week-seg + .week-seg {
+  border-bottom: 1.5px solid var(--surface);
+}
+
+.week-day {
+  font-size: 0.74rem;
+  color: var(--muted);
+  padding: 0.12rem 0.35rem;
+  border-radius: 999px;
+}
+
+.week-col.is-today .week-day {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.week-col.is-selected .week-day {
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.week-details {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+.week-detail-panel {
+  display: none;
+}
+
+.week-detail-panel.is-active {
+  display: block;
+}
+
+.week-detail-summary {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.week-detail-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
+  margin-top: 0.3rem;
+  color: var(--muted);
+}
+
+.week-detail-items strong {
+  color: var(--text);
+}
+
+.week-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* 8-color accessible client PC palette */
+.bar-c0 { background: #3b82f6; }
+.bar-c1 { background: #10b981; }
+.bar-c2 { background: #f59e0b; }
+.bar-c3 { background: #a855f7; }
+.bar-c4 { background: #ec4899; }
+.bar-c5 { background: #06b6d4; }
+.bar-c6 { background: #ef4444; }
+.bar-c7 { background: #84cc16; }
+
 @media (max-width: 600px) {
   .schedule-table, .schedule-table tbody, .schedule-table tr, .schedule-table td {
     display: block;

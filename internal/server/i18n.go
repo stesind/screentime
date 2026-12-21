@@ -177,6 +177,15 @@ var translations = map[string]map[string]string{
 		"weekday.sat": "Samstag",
 		"weekday.sun": "Sonntag",
 
+		// Short weekdays
+		"weekday_short.mon": "Mo",
+		"weekday_short.tue": "Di",
+		"weekday_short.wed": "Mi",
+		"weekday_short.thu": "Do",
+		"weekday_short.fri": "Fr",
+		"weekday_short.sat": "Sa",
+		"weekday_short.sun": "So",
+
 		// Setup & Login
 		"setup.title":            "Einrichtung",
 		"setup.heading":          "ScreenTime einrichten",
@@ -240,6 +249,12 @@ var translations = map[string]map[string]string{
 		"dash.err_bonus_save":    "Bonuszeit konnte nicht gespeichert werden.",
 		"dash.err_lock":          "Profil konnte nicht gesperrt werden.",
 		"dash.err_unlock":        "Sperre konnte nicht aufgehoben werden.",
+		"dash.week_heading":      "Letzte 7 Tage",
+		"dash.week_total":        "Gesamt: %s",
+		"dash.week_avg":          "Ø %s/Tag",
+		"dash.week_empty":        "Noch keine Nutzung in den letzten 7 Tagen",
+		"dash.week_day_empty":    "Keine Nutzung",
+		"dash.week_limit_line":   "Limit %s",
 
 		// Profile form
 		"profile.title_new":        "Neues Profil",
@@ -376,6 +391,15 @@ var translations = map[string]map[string]string{
 		"weekday.sat": "Saturday",
 		"weekday.sun": "Sunday",
 
+		// Short weekdays
+		"weekday_short.mon": "Mon",
+		"weekday_short.tue": "Tue",
+		"weekday_short.wed": "Wed",
+		"weekday_short.thu": "Thu",
+		"weekday_short.fri": "Fri",
+		"weekday_short.sat": "Sat",
+		"weekday_short.sun": "Sun",
+
 		// Setup & Login
 		"setup.title":            "Initial Setup",
 		"setup.heading":          "Set up ScreenTime",
@@ -439,6 +463,12 @@ var translations = map[string]map[string]string{
 		"dash.err_bonus_save":    "Could not save bonus time.",
 		"dash.err_lock":          "Could not lock profile.",
 		"dash.err_unlock":        "Could not unlock profile.",
+		"dash.week_heading":      "Last 7 days",
+		"dash.week_total":        "Total: %s",
+		"dash.week_avg":          "Avg %s/day",
+		"dash.week_empty":        "No usage recorded in the last 7 days",
+		"dash.week_day_empty":    "No usage",
+		"dash.week_limit_line":   "Limit %s",
 
 		// Profile form
 		"profile.title_new":        "New Profile",
