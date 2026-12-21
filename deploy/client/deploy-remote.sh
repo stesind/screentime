@@ -293,7 +293,7 @@ chmod 0755 "${LOCAL_STAGE}/remote-install.sh"
 
 # 5. Dateien sicher per tar-ueber-SSH in 0700-Tempverzeichnis uebertragen
 echo "==> Uebertrage Binary, Konfiguration und Deployment-Dateien nach ${SSH_TARGET}..."
-REMOTE_STAGE="$(ssh "${SSH_OPTS[@]}" "$SSH_TARGET" 'd=$(mktemp -d /tmp/screentime-deploy.XXXXXX) && chmod 0700 "$d" && printf "%s" "$d"')"
+REMOTE_STAGE="$(ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "sh -c 'umask 077 && mktemp -d /tmp/screentime-deploy.XXXXXX'" | tr -d '\r\n')"
 tar -C "$LOCAL_STAGE" -cf - . | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "tar -C '${REMOTE_STAGE}' -xf -"
 
 # 6. Installation per sudo auf dem Zielrechner ausfuehren (mit echtem TTY fuer sudo-Passwort)
