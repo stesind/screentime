@@ -207,11 +207,7 @@ script:
 #   | Tag | Gesamt | Rechner |
 #   | --- | ---: | --- |
 #   {% for d in hist -%}
-#   {% set pcs = [] -%}
-#   {% for name, mins in (d.by_client or {}).items() -%}
-#     {% set _ = pcs.append(name ~ ': ' ~ mins ~ 'm') -%}
-#   {% endfor -%}
-#   | {{ d.date }} ({{ d.weekday }}) | **{{ d.total_min }} Min** | {{ pcs | join(', ') if pcs else '–' }} |
+#   | {{ d.date }} ({{ d.weekday }}) | **{{ d.total_min }} Min** | {% if d.by_client %}{% for name, mins in d.by_client.items() %}{{ name }}: {{ mins }}m{% if not loop.last %}, {% endif %}{% endfor %}{% else %}–{% endif %} |
 #   {% endfor %}
 
 # ---------------------------------------------------------------------------
