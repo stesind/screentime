@@ -21,6 +21,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrAlreadyExists = errors.New("already exists")
+	ErrLastAdmin     = errors.New("last admin")
 	slugUnsafeRe     = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
@@ -324,6 +325,61 @@ func (s *Store) GetAdminByID(id int64) (*Admin, error) {
 	}
 	a.CreatedAt, _ = time.Parse(time.RFC3339, created)
 	return &a, nil
+}
+
+// ListAdmins returns all parent/admin accounts sorted by creation order.
+func (s *Store) ListAdmins() ([]Admin, error) {
+	rows, err := s.db.Query(`SELECT id, username, created_at FROM admins ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var admins []Admin
+	for rows.Next() {
+		var a Admin
+		var created string
+		if err := rows.Scan(&a.ID, &a.Username, &created); err != nil {
+			return nil, err
+		}
+		a.CreatedAt, _ = time.Parse(time.RFC3339, created)
+		admins = append(admins, a)
+	}
+	return admins, rows.Err()
+}
+
+// DeleteAdmin removes a parent/admin account and its sessions. The last remaining
+// admin account cannot be deleted.
+func (s *Store) DeleteAdmin(adminID int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM admins WHERE id = ?`, adminID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return ErrNotFound
+	}
+
+	var total int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&total); err != nil {
+		return err
+	}
+	if total <= 1 {
+		return ErrLastAdmin
+	}
+
+	if _, err := tx.Exec(`DELETE FROM web_sessions WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM admins WHERE id = ?`, adminID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) UpdateAdminPassword(adminID int64, newHash, keepSessionHash string) error {

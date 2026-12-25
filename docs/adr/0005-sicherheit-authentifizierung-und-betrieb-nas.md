@@ -25,6 +25,7 @@ Der zentrale Server läuft auf dem Heim-NAS in **Podman Rootless** hinter einem 
 ### 2. Eltern-Authentifizierung (Web-UI)
 - **Passwort-Hashing:** **Argon2id** (`golang.org/x/crypto/argon2`) mit zufälligem Salt pro Benutzer.
 - **Ersteinrichtung:** Beim ersten Start ohne Admin-Konto wird entweder per Umgebungsvariable/CLI ein Admin angelegt oder genau einmalig ein Setup-Formular freigeschaltet (gesperrt, sobald ein Admin existiert).
+- **Weitere Eltern-Konten:** Können nach der Ersteinrichtung in den Einstellungen angelegt und gelöscht werden; das aktuelle und das letzte Konto sind vor Löschung geschützt (siehe [ADR 0008](0008-eltern-konten-verwaltung.md)).
 - **Sessions & Cookies:**
   - Serverseitige zufällige Session-IDs (32 Byte `crypto/rand`, SHA-256-gehasht in SQLite gespeichert) – sofortige Invalidierung bei Logout oder Passwortänderung.
   - Cookie-Flags: `HttpOnly`, `SameSite=Lax`, `Secure` (automatisch aktiv bei HTTPS / `X-Forwarded-Proto: https`).

@@ -118,6 +118,8 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsGet))
 	s.mux.HandleFunc("POST /settings/password", s.requireAuth(s.handleSettingsPasswordPost))
+	s.mux.HandleFunc("POST /settings/admins/new", s.requireAuth(s.handleSettingsAdminNewPost))
+	s.mux.HandleFunc("POST /settings/admins/{id}/delete", s.requireAuth(s.handleSettingsAdminDeletePost))
 	s.mux.HandleFunc("POST /settings/tokens/new", s.requireAuth(s.handleSettingsTokenNewPost))
 	s.mux.HandleFunc("POST /settings/tokens/{id}/delete", s.requireAuth(s.handleSettingsTokenDeletePost))
 }

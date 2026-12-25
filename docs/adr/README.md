@@ -11,3 +11,4 @@ Dieses Verzeichnis dokumentiert die wesentlichen Architekturentscheidungen für 
 | [0005](0005-sicherheit-authentifizierung-und-betrieb-nas.md) | Sicherheit, Authentifizierung und Rootless-Podman-Betrieb hinter Traefik | Akzeptiert | 2026-12-20 |
 | [0006](0006-webui-und-pwa-fuer-android.md) | Web-Oberfläche als PWA für Desktop und Android | Akzeptiert | 2026-12-20 |
 | [0007](0007-home-assistant-integration.md) | Home-Assistant-Integration über Admin-REST-API (API-Tokens) | Akzeptiert | 2026-12-20 |
+| [0008](0008-eltern-konten-verwaltung.md) | Mehrere Eltern-Konten mit gemeinsamen Rechten | Akzeptiert | 2026-12-25 |

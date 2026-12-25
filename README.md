@@ -5,6 +5,7 @@ Schlanke, selbstgehostete Bildschirmzeit-Steuerung für Linux-Kinderrechner (**A
 ## Funktionsumfang
 
 * **Kind-Profile** mit Tageslimits & erlaubten Zeitfenstern pro Wochentag (rechnerübergreifende Zeitzählung bei mehreren PCs)
+* **Mehrere Eltern-Konten** mit gemeinsamen Rechten (anlegen/löschen unter **Einstellungen → Eltern-Konten**, letztes Konto geschützt)
 * **7-Tage-Verbrauchsdiagramm (Family-Link-Stil):** Gestapelte Säulen pro Kind mit farbigen Schichten pro Rechner, Y-Achsen-Skala, Limit-Linie, Farblegende und antippbaren Tagesdetails
 * **Sofort-Aktionen per Handy/PWA:** `+15 Min`, `+30 Min`, `-15 Min`, `Sofort sperren` und `Entsperren` mit Echtzeit-Push über Server-Sent Events (SSE), inkl. DE/EN-Mehrsprachigkeit und Auto/Hell/Dunkel-Theme
 * **100 % Offline-first:** Lokale Zeitzählung & Sperre laufen auf dem Kinderrechner lückenlos weiter, auch ohne WLAN oder bei Offline-Boot
@@ -59,9 +60,16 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
    systemctl --user start screentime.service
    journalctl --user -u screentime.service -f
    ```
-4. Im Browser `https://screentime.example.com` öffnen → einmalig das Eltern-Konto anlegen (`/setup`).
+4. Im Browser `https://screentime.example.com` öffnen → einmalig das erste Eltern-Konto anlegen (`/setup`).
 5. Auf Android im Browser öffnen und **„App installieren“ / „Zum Startbildschirm hinzufügen“** wählen.
 6. Im `☰`-Menü über **+ Kind anlegen** ein Kind-Profil erstellen, unter **Rechner** den Kinder-PC anlegen (Token kopieren) und dort den **Linux-Benutzernamen dem Kind-Profil zuordnen**.
+
+### Eltern-Konten verwalten
+
+* Die Ersteinrichtung über `/setup` legt das erste Eltern-Konto an.
+* Unter **Einstellungen → Eltern-Konten** können weitere Eltern-Konten mit eigenem Benutzernamen und Passwort angelegt sowie andere Konten gelöscht werden. Alle Eltern-Konten haben dieselben Rechte.
+* Schutzregeln: Das aktuell angemeldete Konto kann nicht gelöscht werden, das letzte verbleibende Eltern-Konto ebenfalls nicht. Beim Löschen eines Kontos werden dessen aktive Sitzungen sofort abgemeldet.
+* Das eigene Passwort änderst du unter **Einstellungen → Passwort ändern**; dabei werden die übrigen Sitzungen deines Kontos abgemeldet.
 
 ### Wichtig: Benutzerzuordnung & Client-Token-Rotation
 

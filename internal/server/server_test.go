@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -425,6 +427,168 @@ func TestAdminRESTAPIForHomeAssistant(t *testing.T) {
 		t.Fatalf("expected 401 after revoking API token, got err=%v status=%v", err, resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestParentAccountManagement(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	srv, store := newTestServer(t, now)
+
+	hash, err := HashPassword("Geheim1234!")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if err := store.CreateAdmin("eltern", hash); err != nil {
+		t.Fatalf("CreateAdmin: %v", err)
+	}
+	parent, err := store.GetAdminByUsername("eltern")
+	if err != nil {
+		t.Fatalf("GetAdminByUsername: %v", err)
+	}
+	rawSess, sess, err := store.CreateWebSession(parent.ID)
+	if err != nil {
+		t.Fatalf("CreateWebSession: %v", err)
+	}
+
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	noRedirect := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	postForm := func(path string, form url.Values, cookie *http.Cookie) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest("POST", ts.URL+path, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("NewRequest %s: %v", path, err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	sessionCookie := &http.Cookie{Name: sessionCookieName, Value: rawSess}
+	adminForm := func(username, password, confirm string) url.Values {
+		return url.Values{
+			"csrf_token":       {sess.CSRFToken},
+			"username":         {username},
+			"password":         {password},
+			"password_confirm": {confirm},
+		}
+	}
+
+	// Create a second parent account.
+	resp := postForm("/settings/admins/new", adminForm("mama", "NochGeheim1!", "NochGeheim1!"), sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "flash=") {
+		t.Fatalf("expected redirect with flash after creating admin, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	second, err := store.GetAdminByUsername("mama")
+	if err != nil {
+		t.Fatalf("expected second admin to exist: %v", err)
+	}
+	if !VerifyPassword("NochGeheim1!", second.PasswordHash) {
+		t.Fatal("second admin password hash does not verify")
+	}
+
+	// The new parent account can log in.
+	loginResp := postForm("/login", url.Values{"username": {"mama"}, "password": {"NochGeheim1!"}}, nil)
+	if loginResp.StatusCode != http.StatusSeeOther || loginResp.Header.Get("Location") != "/" {
+		t.Fatalf("expected login redirect for new parent, got status=%d location=%q", loginResp.StatusCode, loginResp.Header.Get("Location"))
+	}
+	foundSecondSession := false
+	for _, c := range loginResp.Cookies() {
+		if c.Name == sessionCookieName && c.Value != "" {
+			foundSecondSession = true
+		}
+	}
+	if !foundSecondSession {
+		t.Fatal("expected session cookie after logging in as second parent")
+	}
+
+	// Duplicate usernames, empty usernames, short and mismatching passwords are rejected.
+	for name, form := range map[string]url.Values{
+		"duplicate": adminForm("mama", "AnderesPass1!", "AnderesPass1!"),
+		"empty":     adminForm("", "AnderesPass1!", "AnderesPass1!"),
+		"short":     adminForm("papa", "kurz", "kurz"),
+		"mismatch":  adminForm("papa", "AnderesPass1!", "AnderesPass2!"),
+	} {
+		resp := postForm("/settings/admins/new", form, sessionCookie)
+		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {
+			t.Fatalf("%s: expected error redirect, got status=%d location=%q", name, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if _, err := store.GetAdminByUsername("papa"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected invalid account not to be created, got err=%v", err)
+	}
+
+	// Settings page lists both accounts and only offers deletion for the other account.
+	req, _ := http.NewRequest("GET", ts.URL+"/settings", nil)
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /settings failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	body := string(bodyBytes)
+	if !strings.Contains(body, "mama") || !strings.Contains(body, "eltern") {
+		t.Fatal("expected both parent accounts in settings HTML")
+	}
+	if !strings.Contains(body, "/settings/admins/"+strconv.FormatInt(second.ID, 10)+"/delete") {
+		t.Fatal("expected delete action for second parent account")
+	}
+	if strings.Contains(body, "/settings/admins/"+strconv.FormatInt(parent.ID, 10)+"/delete") {
+		t.Fatal("current account must not have a delete action")
+	}
+
+	// The currently signed-in account cannot delete itself.
+	resp = postForm("/settings/admins/"+strconv.FormatInt(parent.ID, 10)+"/delete", url.Values{"csrf_token": {sess.CSRFToken}}, sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatalf("expected error redirect when deleting self, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if _, err := store.GetAdminByID(parent.ID); err != nil {
+		t.Fatalf("current admin should still exist: %v", err)
+	}
+
+	// Unknown account deletion is rejected cleanly.
+	resp = postForm("/settings/admins/999999/delete", url.Values{"csrf_token": {sess.CSRFToken}}, sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatalf("expected error redirect for unknown admin, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Deleting another parent account removes the account and its sessions.
+	secondSessRaw, _, err := store.CreateWebSession(second.ID)
+	if err != nil {
+		t.Fatalf("CreateWebSession(second): %v", err)
+	}
+	resp = postForm("/settings/admins/"+strconv.FormatInt(second.ID, 10)+"/delete", url.Values{"csrf_token": {sess.CSRFToken}}, sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "flash=") {
+		t.Fatalf("expected flash redirect when deleting second admin, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if _, err := store.GetAdminByUsername("mama"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected deleted admin to be gone, got err=%v", err)
+	}
+	if _, err := store.GetWebSession(secondSessRaw); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected deleted admin session to be invalid, got err=%v", err)
+	}
+
+	// The last remaining admin account cannot be deleted at store level.
+	if err := store.DeleteAdmin(parent.ID); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("expected ErrLastAdmin when deleting last admin, got %v", err)
+	}
+	admins, err := store.ListAdmins()
+	if err != nil {
+		t.Fatalf("ListAdmins: %v", err)
+	}
+	if len(admins) != 1 || admins[0].Username != "eltern" {
+		t.Fatalf("expected only initial admin to remain, got %+v", admins)
+	}
 }
 
 func TestI18nCatalogParityAndLanguageSwitch(t *testing.T) {

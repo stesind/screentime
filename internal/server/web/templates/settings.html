@@ -44,6 +44,45 @@
 </div>
 
 <div class="card">
+  <h2>{{.T "settings.admins_heading"}}</h2>
+  <p class="muted">{{.T "settings.admins_desc"}}</p>
+
+  {{range .Admins}}
+  <div class="actions-row" style="align-items:center;justify-content:space-between;padding:0.55rem 0;border-top:1px solid var(--border)">
+    <div>
+      <strong>{{.Username}}</strong>
+      {{if .IsCurrent}}<span class="badge badge-active">{{$.T "settings.admins_you"}}</span>{{end}}
+      <div class="muted">{{$.T "settings.admins_created" .CreatedLabel}}</div>
+    </div>
+    {{if not .IsCurrent}}
+    <form method="post" action="/settings/admins/{{.ID}}/delete" onsubmit="return confirm('{{$.T "settings.admins_delete_confirm"}}');" style="flex:0 0 auto">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <button type="submit" class="btn btn-danger btn-sm btn-auto">{{$.T "settings.admins_delete_btn"}}</button>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
+
+  <h3 style="margin-top:1rem">{{.T "settings.admins_add_heading"}}</h3>
+  <form method="post" action="/settings/admins/new">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin_username">{{.T "settings.admins_username"}}</label>
+      <input id="admin_username" name="username" type="text" required autocomplete="off" placeholder="{{.T "settings.admins_username_ph"}}">
+    </div>
+    <div class="form-group">
+      <label for="admin_password">{{.T "settings.admins_password"}}</label>
+      <input id="admin_password" name="password" type="password" required minlength="8" autocomplete="new-password">
+    </div>
+    <div class="form-group">
+      <label for="admin_password_confirm">{{.T "settings.admins_password_confirm"}}</label>
+      <input id="admin_password_confirm" name="password_confirm" type="password" required minlength="8" autocomplete="new-password">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.admins_create_btn"}}</button>
+  </form>
+</div>
+
+<div class="card">
   <h2>{{.T "settings.api_heading"}}</h2>
   <p class="muted">{{.T "settings.api_desc"}}</p>
 

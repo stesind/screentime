@@ -1081,6 +1081,13 @@ type apiTokenView struct {
 	LastSeenLabel string
 }
 
+type adminView struct {
+	ID           int64
+	Username     string
+	CreatedLabel string
+	IsCurrent    bool
+}
+
 func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *WebSession, flash, errMsg, newToken, newTokenName string) {
 	lang := detectLang(r)
 	ver, _ := s.store.PolicyVersion()
@@ -1097,11 +1104,22 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 			LastSeenLabel: lastSeen,
 		})
 	}
+	admins, _ := s.store.ListAdmins()
+	adminViews := make([]adminView, 0, len(admins))
+	for _, a := range admins {
+		adminViews = append(adminViews, adminView{
+			ID:           a.ID,
+			Username:     a.Username,
+			CreatedLabel: formatDateTimeLocalized(lang, a.CreatedAt.In(s.loc)),
+			IsCurrent:    ws != nil && a.ID == ws.AdminID,
+		})
+	}
 	s.renderPage(w, "settings.html", http.StatusOK, struct {
 		basePageData
 		Timezone        string
 		PolicyVersion   int64
 		SSEClients      int
+		Admins          []adminView
 		APITokens       []apiTokenView
 		NewAPIToken     string
 		NewAPITokenName string
@@ -1110,6 +1128,7 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		Timezone:        s.loc.String(),
 		PolicyVersion:   ver,
 		SSEClients:      s.broker.SubscriberCount(),
+		Admins:          adminViews,
 		APITokens:       views,
 		NewAPIToken:     newToken,
 		NewAPITokenName: newTokenName,
@@ -1118,6 +1137,73 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	s.renderSettingsPage(w, r, ws, r.URL.Query().Get("flash"), r.URL.Query().Get("error"), "", "")
+}
+
+func (s *Server) handleSettingsAdminNewPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	confirm := r.FormValue("password_confirm")
+
+	redirectError := func(key string) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, key)), http.StatusSeeOther)
+	}
+
+	if username == "" {
+		redirectError("settings.admins_err_user")
+		return
+	}
+	if len(password) < 8 {
+		redirectError("settings.admins_err_len")
+		return
+	}
+	if password != confirm {
+		redirectError("settings.admins_err_match")
+		return
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		redirectError("settings.admins_err_len")
+		return
+	}
+	if err := s.store.CreateAdmin(username, hash); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			redirectError("settings.admins_err_exists")
+		} else {
+			redirectError("settings.admins_err_create")
+		}
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.admins_flash_created")), http.StatusSeeOther)
+}
+
+func (s *Server) handleSettingsAdminDeletePost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	redirectError := func(key string) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, key)), http.StatusSeeOther)
+	}
+
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		redirectError("settings.admins_err_notfound")
+		return
+	}
+	if ws != nil && id == ws.AdminID {
+		redirectError("settings.admins_err_self")
+		return
+	}
+	if err := s.store.DeleteAdmin(id); err != nil {
+		switch {
+		case errors.Is(err, ErrLastAdmin):
+			redirectError("settings.admins_err_last")
+		case errors.Is(err, ErrNotFound):
+			redirectError("settings.admins_err_notfound")
+		default:
+			redirectError("settings.admins_err_delete")
+		}
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.admins_flash_deleted")), http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsTokenNewPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
