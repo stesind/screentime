@@ -672,6 +672,17 @@ func TestTOTPAndTwoFactorLogin(t *testing.T) {
 	if err != nil || totp == nil || totp.Enabled {
 		t.Fatalf("expected pending TOTP secret, got %+v err=%v", totp, err)
 	}
+	settingsReq, _ := http.NewRequest("GET", ts.URL+"/settings", nil)
+	settingsReq.AddCookie(sessionCookie)
+	settingsResp, err := noRedirect.Do(settingsReq)
+	if err != nil || settingsResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /settings for QR code failed: err=%v status=%v", err, settingsResp.StatusCode)
+	}
+	settingsBody, _ := io.ReadAll(settingsResp.Body)
+	settingsResp.Body.Close()
+	if !strings.Contains(string(settingsBody), "data:image/png;base64,") || strings.Contains(string(settingsBody), "ZgotmplZ") {
+		t.Fatal("expected embedded QR code data URI in TOTP setup page")
+	}
 	currentCode, _ := TOTPCode(totp.Secret, now)
 	resp, _ = post("/settings/2fa/enable", csrfForm(map[string]string{"code": "000000"}), sessionCookie)
 	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {

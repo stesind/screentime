@@ -75,7 +75,7 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
 ### Zwei-Faktor-Authentifizierung (TOTP)
 
 * Unter **Einstellungen → Zwei-Faktor-Authentifizierung (TOTP)** kannst du für dein Eltern-Konto eine Authenticator-App (z. B. Aegis, FreeOTP, Google Authenticator) einrichten.
-* Nach **2FA einrichten** werden ein Base32-Schlüssel und eine `otpauth://`-URL angezeigt; mit einem 6-stelligen Code bestätigst du die Aktivierung.
+* Nach **2FA einrichten** werden ein QR-Code, ein Base32-Schlüssel und eine `otpauth://`-URL angezeigt; mit einem 6-stelligen Code bestätigst du die Aktivierung.
 * Bei der Aktivierung werden **acht Wiederherstellungscodes** einmalig angezeigt. Jeder Code kann einmal für die Anmeldung verwendet werden, falls du keinen Zugriff auf dein Authenticator-Gerät hast.
 * Beim Login fragt ScreenTime nach Passwort und gültigem TOTP-Code bzw. Wiederherstellungscode. Zum Deaktivieren sind aktuelles Passwort und ein gültiger Code nötig.
 

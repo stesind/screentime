@@ -2,6 +2,7 @@ package server
 
 import (
 	"embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skip2/go-qrcode"
 	"github.com/stesind/screentime/internal/policy"
 )
 
@@ -1188,6 +1190,7 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 	totpPending := false
 	totpSecret := ""
 	otpauthURL := ""
+	var totpQRDataURI template.URL
 	if ws != nil {
 		if totp, err := s.store.GetAdminTOTP(ws.AdminID); err == nil && totp != nil {
 			if totp.Enabled {
@@ -1196,6 +1199,9 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 				totpPending = true
 				totpSecret = totp.Secret
 				otpauthURL = BuildOTPAuthURL("ScreenTime", ws.Username, totp.Secret)
+				if png, err := qrcode.Encode(otpauthURL, qrcode.Medium, 220); err == nil {
+					totpQRDataURI = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
+				}
 			}
 		}
 	}
@@ -1231,6 +1237,7 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		TOTPPending     bool
 		TOTPSecret      string
 		OTPAuthURL      string
+		TOTPQRDataURI   template.URL
 		RecoveryCodes   []string
 		Admins          []adminView
 		APITokens       []apiTokenView
@@ -1245,6 +1252,7 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		TOTPPending:     totpPending,
 		TOTPSecret:      totpSecret,
 		OTPAuthURL:      otpauthURL,
+		TOTPQRDataURI:   totpQRDataURI,
 		RecoveryCodes:   recoveryCodes,
 		Admins:          adminViews,
 		APITokens:       views,

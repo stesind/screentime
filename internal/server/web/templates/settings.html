@@ -63,6 +63,12 @@
   </form>
   {{else if .TOTPPending}}
   <p class="muted">{{.T "settings.totp_pending_desc"}}</p>
+  {{if .TOTPQRDataURI}}
+  <div class="form-group" style="text-align:center">
+    <img src="{{.TOTPQRDataURI}}" alt="TOTP QR-Code" width="220" height="220" style="background:#fff;padding:8px;border-radius:8px">
+    <div class="muted">{{.T "settings.totp_qr_hint"}}</div>
+  </div>
+  {{end}}
   <div class="form-group">
     <label>{{.T "settings.totp_secret_label"}}</label>
     <div class="code-box" id="totp-secret">{{.TOTPSecret}}</div>
