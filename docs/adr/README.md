@@ -12,3 +12,4 @@ Dieses Verzeichnis dokumentiert die wesentlichen Architekturentscheidungen für 
 | [0006](0006-webui-und-pwa-fuer-android.md) | Web-Oberfläche als PWA für Desktop und Android | Akzeptiert | 2026-12-20 |
 | [0007](0007-home-assistant-integration.md) | Home-Assistant-Integration über Admin-REST-API (API-Tokens) | Akzeptiert | 2026-12-20 |
 | [0008](0008-eltern-konten-verwaltung.md) | Mehrere Eltern-Konten mit gemeinsamen Rechten | Akzeptiert | 2026-12-25 |
+| [0009](0009-totp-2fa.md) | Zwei-Faktor-Authentifizierung per TOTP | Akzeptiert | 2026-12-25 |

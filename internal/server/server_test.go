@@ -597,6 +597,189 @@ func TestParentAccountManagement(t *testing.T) {
 	}
 }
 
+func TestTOTPAndTwoFactorLogin(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+
+	// TOTP calculation and verification with +/- one time step tolerance.
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		t.Fatalf("GenerateTOTPSecret: %v", err)
+	}
+	code, err := TOTPCode(secret, now)
+	if err != nil || len(code) != 6 {
+		t.Fatalf("TOTPCode: code=%q err=%v", code, err)
+	}
+	if !VerifyTOTP(secret, code, now) {
+		t.Fatal("expected current TOTP code to verify")
+	}
+	if !VerifyTOTP(secret, code, now.Add(30*time.Second)) {
+		t.Fatal("expected previous TOTP step to verify")
+	}
+	if VerifyTOTP(secret, code, now.Add(90*time.Second)) {
+		t.Fatal("expected code outside tolerance to fail")
+	}
+	if VerifyTOTP(secret, "abcdef", now) {
+		t.Fatal("expected non-numeric code to fail")
+	}
+
+	srv, store := newTestServer(t, now)
+	hash, _ := HashPassword("Geheim1234!")
+	if err := store.CreateAdmin("eltern", hash); err != nil {
+		t.Fatalf("CreateAdmin: %v", err)
+	}
+	admin, _ := store.GetAdminByUsername("eltern")
+	rawSess, sess, err := store.CreateWebSession(admin.ID)
+	if err != nil {
+		t.Fatalf("CreateWebSession: %v", err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	post := func(path string, form url.Values, cookies ...*http.Cookie) (*http.Response, string) {
+		t.Helper()
+		req, err := http.NewRequest("POST", ts.URL+path, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(body)
+	}
+	sessionCookie := &http.Cookie{Name: sessionCookieName, Value: rawSess}
+	csrfForm := func(extra map[string]string) url.Values {
+		v := url.Values{"csrf_token": {sess.CSRFToken}}
+		for k, val := range extra {
+			v.Set(k, val)
+		}
+		return v
+	}
+
+	// Start 2FA setup and enable it with a valid TOTP code.
+	resp, _ := post("/settings/2fa/setup", csrfForm(nil), sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "flash=") {
+		t.Fatalf("2FA setup: expected flash redirect, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	totp, err := store.GetAdminTOTP(admin.ID)
+	if err != nil || totp == nil || totp.Enabled {
+		t.Fatalf("expected pending TOTP secret, got %+v err=%v", totp, err)
+	}
+	currentCode, _ := TOTPCode(totp.Secret, now)
+	resp, _ = post("/settings/2fa/enable", csrfForm(map[string]string{"code": "000000"}), sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatalf("invalid enable code should redirect with error, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, enableBody := post("/settings/2fa/enable", csrfForm(map[string]string{"code": currentCode}), sessionCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after enabling 2FA, got %d", resp.StatusCode)
+	}
+	recoveryMatches := regexp.MustCompile(`[0-9A-F]{5}-[0-9A-F]{5}`).FindAllString(enableBody, -1)
+	if len(recoveryMatches) != 8 {
+		t.Fatalf("expected 8 recovery codes in enable response, got %d", len(recoveryMatches))
+	}
+	totp, err = store.GetAdminTOTP(admin.ID)
+	if err != nil || !totp.Enabled {
+		t.Fatalf("expected TOTP enabled after confirmation, got %+v err=%v", totp, err)
+	}
+
+	// Password login now redirects to the 2FA challenge and does not create a session yet.
+	resp, _ = post("/login", url.Values{"username": {"eltern"}, "password": {"Geheim1234!"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login/2fa" {
+		t.Fatalf("expected redirect to /login/2fa, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	var pendingCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == twoFactorCookieName {
+			pendingCookie = c
+		}
+		if c.Name == sessionCookieName && c.Value != "" {
+			t.Fatal("session cookie must not be issued before 2FA completes")
+		}
+	}
+	if pendingCookie == nil || pendingCookie.Value == "" {
+		t.Fatal("expected pending 2FA cookie")
+	}
+	req, _ := http.NewRequest("GET", ts.URL+"/login/2fa", nil)
+	req.AddCookie(pendingCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /login/2fa failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// Wrong 2FA code is rejected; valid TOTP code completes login.
+	resp, _ = post("/login/2fa", url.Values{"code": {"000000"}}, pendingCookie)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong TOTP code, got %d", resp.StatusCode)
+	}
+	resp, _ = post("/login/2fa", url.Values{"code": {currentCode}}, pendingCookie)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("expected successful 2FA login redirect, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	hasSession := false
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookieName && c.Value != "" {
+			hasSession = true
+		}
+	}
+	if !hasSession {
+		t.Fatal("expected session cookie after completing 2FA")
+	}
+
+	// Recovery code can be used once.
+	loginForChallenge := func() *http.Cookie {
+		t.Helper()
+		r, _ := post("/login", url.Values{"username": {"eltern"}, "password": {"Geheim1234!"}})
+		for _, c := range r.Cookies() {
+			if c.Name == twoFactorCookieName && c.Value != "" {
+				return c
+			}
+		}
+		t.Fatal("expected 2FA challenge cookie")
+		return nil
+	}
+	recoveryChallenge := loginForChallenge()
+	resp, _ = post("/login/2fa", url.Values{"code": {recoveryMatches[0]}}, recoveryChallenge)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("expected recovery code login to succeed, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	reuseChallenge := loginForChallenge()
+	resp, _ = post("/login/2fa", url.Values{"code": {recoveryMatches[0]}}, reuseChallenge)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected recovery code reuse to fail, got %d", resp.StatusCode)
+	}
+
+	// Disabling 2FA requires password and a valid TOTP/recovery code.
+	resp, _ = post("/settings/2fa/disable", csrfForm(map[string]string{"current_password": "wrongpass", "code": currentCode}), sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatalf("expected error with wrong password, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if totp, _ := store.GetAdminTOTP(admin.ID); totp == nil || !totp.Enabled {
+		t.Fatal("2FA should remain enabled after failed disable attempt")
+	}
+	resp, _ = post("/settings/2fa/disable", csrfForm(map[string]string{"current_password": "Geheim1234!", "code": currentCode}), sessionCookie)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "flash=") {
+		t.Fatalf("expected disable flash redirect, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if _, err := store.GetAdminTOTP(admin.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected TOTP config removed, got err=%v", err)
+	}
+
+	// Without 2FA, password login creates a session directly again.
+	resp, _ = post("/login", url.Values{"username": {"eltern"}, "password": {"Geheim1234!"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("expected direct login after disabling 2FA, got status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
 func TestI18nCatalogParityAndLanguageSwitch(t *testing.T) {
 	// Verify every key in de exists in en and vice versa.
 	for k := range translations["de"] {

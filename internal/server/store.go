@@ -33,6 +33,14 @@ type Admin struct {
 	CreatedAt    time.Time
 }
 
+// AdminTOTP represents the TOTP (authenticator app) configuration of an admin.
+type AdminTOTP struct {
+	AdminID   int64
+	Secret    string
+	Enabled   bool
+	CreatedAt time.Time
+}
+
 // WebSession represents an active server-side web UI session.
 type WebSession struct {
 	TokenHash string
@@ -237,6 +245,28 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	last_seen TEXT,
 	created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS admin_totp (
+	admin_id INTEGER PRIMARY KEY REFERENCES admins(id) ON DELETE CASCADE,
+	secret TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+	admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+	code_hash TEXT NOT NULL,
+	used INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (admin_id, code_hash)
+);
+
+CREATE TABLE IF NOT EXISTS web_2fa_challenges (
+	token_hash TEXT PRIMARY KEY,
+	admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -402,6 +432,146 @@ func (s *Store) UpdateAdminPassword(adminID int64, newHash, keepSessionHash stri
 		}
 	}
 	return tx.Commit()
+}
+
+// --- TOTP / 2FA ---
+
+func (s *Store) GetAdminTOTP(adminID int64) (*AdminTOTP, error) {
+	var t AdminTOTP
+	var enabled int
+	var created string
+	err := s.db.QueryRow(
+		`SELECT admin_id, secret, enabled, created_at FROM admin_totp WHERE admin_id = ?`, adminID,
+	).Scan(&t.AdminID, &t.Secret, &enabled, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Enabled = enabled != 0
+	t.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	return &t, nil
+}
+
+func (s *Store) SaveAdminTOTPSecret(adminID int64, secret string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.Exec(`
+		INSERT INTO admin_totp (admin_id, secret, enabled, created_at)
+		VALUES (?, ?, 0, ?)
+		ON CONFLICT(admin_id) DO UPDATE SET secret = excluded.secret, enabled = 0, created_at = excluded.created_at`,
+		adminID, secret, now)
+	return err
+}
+
+func (s *Store) EnableAdminTOTP(adminID int64) error {
+	res, err := s.db.Exec(`UPDATE admin_totp SET enabled = 1 WHERE admin_id = ?`, adminID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DisableAdminTOTP(adminID int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM admin_recovery_codes WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_totp WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM web_2fa_challenges WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ReplaceAdminRecoveryCodes(adminID int64, codeHashes []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM admin_recovery_codes WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, h := range codeHashes {
+		if _, err := tx.Exec(
+			`INSERT INTO admin_recovery_codes (admin_id, code_hash, used, created_at) VALUES (?, ?, 0, ?)`,
+			adminID, h, now,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ConsumeAdminRecoveryCode(adminID int64, codeHash string) (bool, error) {
+	res, err := s.db.Exec(
+		`UPDATE admin_recovery_codes SET used = 1 WHERE admin_id = ? AND code_hash = ? AND used = 0`,
+		adminID, codeHash,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) CreateLoginChallenge(adminID int64) (string, time.Time, error) {
+	raw, err := GenerateToken()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := time.Now().UTC()
+	exp := now.Add(twoFactorChallengeTTL)
+	_, err = s.db.Exec(
+		`INSERT INTO web_2fa_challenges (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		HashToken(raw), adminID, exp.Format(time.RFC3339), now.Format(time.RFC3339),
+	)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return raw, exp, nil
+}
+
+func (s *Store) GetLoginChallenge(raw string) (*Admin, error) {
+	if raw == "" {
+		return nil, ErrNotFound
+	}
+	var adminID int64
+	var expStr string
+	err := s.db.QueryRow(
+		`SELECT admin_id, expires_at FROM web_2fa_challenges WHERE token_hash = ?`, HashToken(raw),
+	).Scan(&adminID, &expStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	exp, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || time.Now().UTC().After(exp) {
+		_, _ = s.db.Exec(`DELETE FROM web_2fa_challenges WHERE token_hash = ?`, HashToken(raw))
+		return nil, ErrNotFound
+	}
+	return s.GetAdminByID(adminID)
+}
+
+func (s *Store) DeleteLoginChallenge(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`DELETE FROM web_2fa_challenges WHERE token_hash = ?`, HashToken(raw))
+	return err
 }
 
 func (s *Store) CreateWebSession(adminID int64) (rawToken string, sess WebSession, err error) {

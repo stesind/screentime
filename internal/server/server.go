@@ -96,6 +96,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /setup", s.handleSetupPost)
 	s.mux.HandleFunc("GET /login", s.handleLoginGet)
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
+	s.mux.HandleFunc("GET /login/2fa", s.handleLogin2FAGet)
+	s.mux.HandleFunc("POST /login/2fa", s.handleLogin2FAPost)
 	s.mux.HandleFunc("POST /logout", s.requireAuth(s.handleLogoutPost))
 
 	// Web UI (authenticated + CSRF)
@@ -118,6 +120,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsGet))
 	s.mux.HandleFunc("POST /settings/password", s.requireAuth(s.handleSettingsPasswordPost))
+	s.mux.HandleFunc("POST /settings/2fa/setup", s.requireAuth(s.handleSettings2FASetupPost))
+	s.mux.HandleFunc("POST /settings/2fa/enable", s.requireAuth(s.handleSettings2FAEnablePost))
+	s.mux.HandleFunc("POST /settings/2fa/disable", s.requireAuth(s.handleSettings2FADisablePost))
 	s.mux.HandleFunc("POST /settings/admins/new", s.requireAuth(s.handleSettingsAdminNewPost))
 	s.mux.HandleFunc("POST /settings/admins/{id}/delete", s.requireAuth(s.handleSettingsAdminDeletePost))
 	s.mux.HandleFunc("POST /settings/tokens/new", s.requireAuth(s.handleSettingsTokenNewPost))

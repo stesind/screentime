@@ -6,6 +6,7 @@ Schlanke, selbstgehostete Bildschirmzeit-Steuerung für Linux-Kinderrechner (**A
 
 * **Kind-Profile** mit Tageslimits & erlaubten Zeitfenstern pro Wochentag (rechnerübergreifende Zeitzählung bei mehreren PCs)
 * **Mehrere Eltern-Konten** mit gemeinsamen Rechten (anlegen/löschen unter **Einstellungen → Eltern-Konten**, letztes Konto geschützt)
+* **Zwei-Faktor-Authentifizierung (TOTP)** pro Eltern-Konto mit Authenticator-App und einmaligen Wiederherstellungscodes (unter **Einstellungen → Zwei-Faktor-Authentifizierung**)
 * **7-Tage-Verbrauchsdiagramm (Family-Link-Stil):** Gestapelte Säulen pro Kind mit farbigen Schichten pro Rechner, Y-Achsen-Skala, Limit-Linie, Farblegende und antippbaren Tagesdetails
 * **Sofort-Aktionen per Handy/PWA:** `+15 Min`, `+30 Min`, `-15 Min`, `Sofort sperren` und `Entsperren` mit Echtzeit-Push über Server-Sent Events (SSE), inkl. DE/EN-Mehrsprachigkeit und Auto/Hell/Dunkel-Theme
 * **100 % Offline-first:** Lokale Zeitzählung & Sperre laufen auf dem Kinderrechner lückenlos weiter, auch ohne WLAN oder bei Offline-Boot
@@ -70,6 +71,13 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
 * Unter **Einstellungen → Eltern-Konten** können weitere Eltern-Konten mit eigenem Benutzernamen und Passwort angelegt sowie andere Konten gelöscht werden. Alle Eltern-Konten haben dieselben Rechte.
 * Schutzregeln: Das aktuell angemeldete Konto kann nicht gelöscht werden, das letzte verbleibende Eltern-Konto ebenfalls nicht. Beim Löschen eines Kontos werden dessen aktive Sitzungen sofort abgemeldet.
 * Das eigene Passwort änderst du unter **Einstellungen → Passwort ändern**; dabei werden die übrigen Sitzungen deines Kontos abgemeldet.
+
+### Zwei-Faktor-Authentifizierung (TOTP)
+
+* Unter **Einstellungen → Zwei-Faktor-Authentifizierung (TOTP)** kannst du für dein Eltern-Konto eine Authenticator-App (z. B. Aegis, FreeOTP, Google Authenticator) einrichten.
+* Nach **2FA einrichten** werden ein Base32-Schlüssel und eine `otpauth://`-URL angezeigt; mit einem 6-stelligen Code bestätigst du die Aktivierung.
+* Bei der Aktivierung werden **acht Wiederherstellungscodes** einmalig angezeigt. Jeder Code kann einmal für die Anmeldung verwendet werden, falls du keinen Zugriff auf dein Authenticator-Gerät hast.
+* Beim Login fragt ScreenTime nach Passwort und gültigem TOTP-Code bzw. Wiederherstellungscode. Zum Deaktivieren sind aktuelles Passwort und ein gültiger Code nötig.
 
 ### Wichtig: Benutzerzuordnung & Client-Token-Rotation
 

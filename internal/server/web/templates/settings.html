@@ -43,6 +43,61 @@
   </form>
 </div>
 
+<div class="card" id="totp">
+  <h2>{{.T "settings.totp_heading"}}</h2>
+  <p class="muted">{{.T "settings.totp_desc"}}</p>
+
+  {{if .TOTPEnabled}}
+  <p><span class="badge badge-active">{{.T "settings.totp_status_enabled"}}</span></p>
+  <form method="post" action="/settings/2fa/disable">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="totp_disable_password">{{.T "settings.totp_current_password"}}</label>
+      <input id="totp_disable_password" name="current_password" type="password" required autocomplete="current-password">
+    </div>
+    <div class="form-group">
+      <label for="totp_disable_code">{{.T "settings.totp_code_or_recovery"}}</label>
+      <input id="totp_disable_code" name="code" type="text" required autocomplete="one-time-code">
+    </div>
+    <button type="submit" class="btn btn-danger btn-auto">{{.T "settings.totp_disable_btn"}}</button>
+  </form>
+  {{else if .TOTPPending}}
+  <p class="muted">{{.T "settings.totp_pending_desc"}}</p>
+  <div class="form-group">
+    <label>{{.T "settings.totp_secret_label"}}</label>
+    <div class="code-box" id="totp-secret">{{.TOTPSecret}}</div>
+  </div>
+  <div class="form-group">
+    <label>{{.T "settings.totp_uri_label"}}</label>
+    <div class="code-box" style="word-break:break-all">{{.OTPAuthURL}}</div>
+  </div>
+  <form method="post" action="/settings/2fa/enable">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="totp_enable_code">{{.T "settings.totp_code"}}</label>
+      <input id="totp_enable_code" name="code" type="text" required autocomplete="one-time-code" placeholder="123456">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.totp_enable_btn"}}</button>
+  </form>
+  {{else}}
+  <p><span class="badge badge-ok">{{.T "settings.totp_status_disabled"}}</span></p>
+  <form method="post" action="/settings/2fa/setup">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.totp_setup_btn"}}</button>
+  </form>
+  {{end}}
+
+  {{if .RecoveryCodes}}
+  <div class="alert alert-warn" style="margin-top:1rem">
+    <strong>{{.T "settings.totp_recovery_notice"}}</strong>
+    <div class="code-box" id="recovery-codes" style="margin-top:0.5rem">
+      {{range .RecoveryCodes}}<div class="recovery-code">{{.}}</div>{{end}}
+    </div>
+    <p class="muted">{{.T "settings.totp_recovery_desc"}}</p>
+  </div>
+  {{end}}
+</div>
+
 <div class="card" id="admins">
   <h2>{{.T "settings.admins_heading"}}</h2>
   <p class="muted">{{.T "settings.admins_desc"}}</p>

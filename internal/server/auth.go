@@ -25,8 +25,10 @@ const (
 	argonKeyLen  = 32
 	argonSaltLen = 16
 
-	sessionCookieName = "screentime_session"
-	sessionDuration   = 14 * 24 * time.Hour
+	sessionCookieName     = "screentime_session"
+	twoFactorCookieName   = "screentime_2fa"
+	sessionDuration       = 14 * 24 * time.Hour
+	twoFactorChallengeTTL = 5 * time.Minute
 )
 
 // HashPassword hashes a plaintext password with Argon2id and a random 16-byte salt
@@ -246,6 +248,32 @@ func clearSessionCookie(w http.ResponseWriter, secure bool) {
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func setTwoFactorCookie(w http.ResponseWriter, token string, secure bool, expires time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     twoFactorCookieName,
+		Value:    token,
+		Path:     "/login",
+		Expires:  expires,
+		MaxAge:   int(time.Until(expires).Seconds()),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearTwoFactorCookie(w http.ResponseWriter, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     twoFactorCookieName,
+		Value:    "",
+		Path:     "/login",
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 		HttpOnly: true,

@@ -31,6 +31,7 @@ Der zentrale Server läuft auf dem Heim-NAS in **Podman Rootless** hinter einem 
   - Cookie-Flags: `HttpOnly`, `SameSite=Lax`, `Secure` (automatisch aktiv bei HTTPS / `X-Forwarded-Proto: https`).
 - **CSRF-Schutz:** Jedes zustandsändernde HTML-Formular (`POST`) validiert ein kryptografisches CSRF-Token (gebunden an die Session) plus `Origin`/`Sec-Fetch-Site`-Prüfung.
 - **Brute-Force-Schutz:** Eingebautes In-Memory-Rate-Limiting auf `POST /login` (z. B. max. 5 Fehlversuche pro IP/Minute mit exponentieller Verzögerung).
+- **Zwei-Faktor-Authentifizierung:** Optionales TOTP pro Eltern-Konto mit Wiederherstellungscodes (siehe [ADR 0009](0009-totp-2fa.md)).
 
 ### 3. Client-Authentifizierung (Kinderrechner → Server)
 - Jeder Kinderrechner erhält beim Anlegen im Web-UI einen individuellen, kryptografisch zufälligen **Bearer-Token** (32 Byte, Base64URL).

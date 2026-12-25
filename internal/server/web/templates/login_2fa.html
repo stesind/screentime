@@ -1,0 +1,14 @@
+{{define "content"}}
+<div class="card" style="max-width:460px;margin:2rem auto">
+  <h1>{{.T "login2fa.heading"}}</h1>
+  <p class="muted">{{.T "login2fa.desc"}}</p>
+  <form method="post" action="/login/2fa">
+    <div class="form-group">
+      <label for="code">{{.T "login2fa.code"}}</label>
+      <input id="code" name="code" type="text" required autofocus autocomplete="one-time-code" placeholder="{{.T "login2fa.code_ph"}}">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "login2fa.submit"}}</button>
+  </form>
+  <p class="muted" style="margin-top:1rem"><a href="/login">{{.T "login2fa.back"}}</a></p>
+</div>
+{{end}}

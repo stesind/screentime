@@ -22,6 +22,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 	pages := []string{
 		"setup.html",
 		"login.html",
+		"login_2fa.html",
 		"dashboard.html",
 		"profile_form.html",
 		"clients.html",
@@ -339,6 +340,98 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if totp, err := s.store.GetAdminTOTP(admin.ID); err == nil && totp.Enabled {
+		rawChallenge, expires, err := s.store.CreateLoginChallenge(admin.ID)
+		if err != nil {
+			http.Error(w, "Could not create login challenge", http.StatusInternalServerError)
+			return
+		}
+		setTwoFactorCookie(w, rawChallenge, isRequestHTTPS(r, s.trustProxy), expires)
+		http.Redirect(w, r, "/login/2fa", http.StatusSeeOther)
+		return
+	}
+
+	s.limiter.Reset(ip)
+	s.store.CleanupExpiredSessions()
+	rawTok, sess, err := s.store.CreateWebSession(admin.ID)
+	if err != nil {
+		http.Error(w, "Could not create session", http.StatusInternalServerError)
+		return
+	}
+	setSessionCookie(w, rawTok, isRequestHTTPS(r, s.trustProxy), sess.ExpiresAt)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogin2FAGet(w http.ResponseWriter, r *http.Request) {
+	count, err := s.store.AdminCount()
+	if err == nil && count == 0 {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	if ws, _ := s.currentSession(r); ws != nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	lang := detectLang(r)
+	c, err := r.Cookie(twoFactorCookieName)
+	if err != nil || c.Value == "" {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if _, err := s.store.GetLoginChallenge(c.Value); err != nil {
+		clearTwoFactorCookie(w, isRequestHTTPS(r, s.trustProxy))
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	s.renderPage(w, "login_2fa.html", http.StatusOK, newBasePage(r, nil, T(lang, "login2fa.title"), "", "", ""))
+}
+
+func (s *Server) handleLogin2FAPost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin (CSRF protection)", http.StatusForbidden)
+		return
+	}
+	lang := detectLang(r)
+	ip := clientIP(r, s.trustProxy)
+	now := s.now()
+	if allowed, wait := s.limiter.Allow(ip, now); !allowed {
+		s.renderPage(w, "login_2fa.html", http.StatusTooManyRequests,
+			newBasePage(r, nil, T(lang, "login2fa.title"), "", "", T(lang, "login.err_ratelimit", formatRetryAfterLocalized(lang, wait))))
+		return
+	}
+	c, err := r.Cookie(twoFactorCookieName)
+	if err != nil || c.Value == "" {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	admin, err := s.store.GetLoginChallenge(c.Value)
+	if err != nil {
+		clearTwoFactorCookie(w, isRequestHTTPS(r, s.trustProxy))
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	_ = r.ParseForm()
+	code := strings.TrimSpace(r.FormValue("code"))
+	ok := false
+	if totp, err := s.store.GetAdminTOTP(admin.ID); err == nil && totp.Enabled {
+		if VerifyTOTP(totp.Secret, code, now) {
+			ok = true
+		} else if normalized := NormalizeRecoveryCode(code); normalized != "" {
+			used, err := s.store.ConsumeAdminRecoveryCode(admin.ID, HashToken(normalized))
+			if err == nil && used {
+				ok = true
+			}
+		}
+	}
+	if !ok {
+		s.limiter.RecordFailure(ip, now)
+		s.renderPage(w, "login_2fa.html", http.StatusUnauthorized,
+			newBasePage(r, nil, T(lang, "login2fa.title"), "", "", T(lang, "login2fa.err_invalid")))
+		return
+	}
+
+	_ = s.store.DeleteLoginChallenge(c.Value)
+	clearTwoFactorCookie(w, isRequestHTTPS(r, s.trustProxy))
 	s.limiter.Reset(ip)
 	s.store.CleanupExpiredSessions()
 	rawTok, sess, err := s.store.CreateWebSession(admin.ID)
@@ -1088,9 +1181,24 @@ type adminView struct {
 	IsCurrent    bool
 }
 
-func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *WebSession, flash, errMsg, newToken, newTokenName string) {
+func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *WebSession, flash, errMsg, newToken, newTokenName string, recoveryCodes []string) {
 	lang := detectLang(r)
 	ver, _ := s.store.PolicyVersion()
+	totpEnabled := false
+	totpPending := false
+	totpSecret := ""
+	otpauthURL := ""
+	if ws != nil {
+		if totp, err := s.store.GetAdminTOTP(ws.AdminID); err == nil && totp != nil {
+			if totp.Enabled {
+				totpEnabled = true
+			} else {
+				totpPending = true
+				totpSecret = totp.Secret
+				otpauthURL = BuildOTPAuthURL("ScreenTime", ws.Username, totp.Secret)
+			}
+		}
+	}
 	tokens, _ := s.store.ListAPITokens()
 	views := make([]apiTokenView, 0, len(tokens))
 	for _, t := range tokens {
@@ -1119,6 +1227,11 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		Timezone        string
 		PolicyVersion   int64
 		SSEClients      int
+		TOTPEnabled     bool
+		TOTPPending     bool
+		TOTPSecret      string
+		OTPAuthURL      string
+		RecoveryCodes   []string
 		Admins          []adminView
 		APITokens       []apiTokenView
 		NewAPIToken     string
@@ -1128,6 +1241,11 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		Timezone:        s.loc.String(),
 		PolicyVersion:   ver,
 		SSEClients:      s.broker.SubscriberCount(),
+		TOTPEnabled:     totpEnabled,
+		TOTPPending:     totpPending,
+		TOTPSecret:      totpSecret,
+		OTPAuthURL:      otpauthURL,
+		RecoveryCodes:   recoveryCodes,
 		Admins:          adminViews,
 		APITokens:       views,
 		NewAPIToken:     newToken,
@@ -1136,7 +1254,83 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 }
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request, ws *WebSession) {
-	s.renderSettingsPage(w, r, ws, r.URL.Query().Get("flash"), r.URL.Query().Get("error"), "", "")
+	s.renderSettingsPage(w, r, ws, r.URL.Query().Get("flash"), r.URL.Query().Get("error"), "", "", nil)
+}
+
+func (s *Server) handleSettings2FASetupPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	if totp, err := s.store.GetAdminTOTP(ws.AdminID); err == nil && totp.Enabled {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_enabled")), http.StatusSeeOther)
+		return
+	}
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_save")), http.StatusSeeOther)
+		return
+	}
+	if err := s.store.SaveAdminTOTPSecret(ws.AdminID, secret); err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_save")), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.totp_flash_setup")), http.StatusSeeOther)
+}
+
+func (s *Server) handleSettings2FAEnablePost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	totp, err := s.store.GetAdminTOTP(ws.AdminID)
+	if err != nil || totp == nil || totp.Enabled {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_setup")), http.StatusSeeOther)
+		return
+	}
+	code := strings.TrimSpace(r.FormValue("code"))
+	if !VerifyTOTP(totp.Secret, code, s.now()) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_code")), http.StatusSeeOther)
+		return
+	}
+	if err := s.store.EnableAdminTOTP(ws.AdminID); err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_save")), http.StatusSeeOther)
+		return
+	}
+	codes, hashes, err := GenerateRecoveryCodes()
+	if err != nil || s.store.ReplaceAdminRecoveryCodes(ws.AdminID, hashes) != nil {
+		_ = s.store.DisableAdminTOTP(ws.AdminID)
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_save")), http.StatusSeeOther)
+		return
+	}
+	s.renderSettingsPage(w, r, ws, T(lang, "settings.totp_flash_enabled"), "", "", "", codes)
+}
+
+func (s *Server) handleSettings2FADisablePost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	admin, err := s.store.GetAdminByID(ws.AdminID)
+	if err != nil || !VerifyPassword(r.FormValue("current_password"), admin.PasswordHash) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_password")), http.StatusSeeOther)
+		return
+	}
+	totp, err := s.store.GetAdminTOTP(ws.AdminID)
+	if err != nil || totp == nil || !totp.Enabled {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_setup")), http.StatusSeeOther)
+		return
+	}
+	code := strings.TrimSpace(r.FormValue("code"))
+	ok := VerifyTOTP(totp.Secret, code, s.now())
+	if !ok {
+		if normalized := NormalizeRecoveryCode(code); normalized != "" {
+			used, err := s.store.ConsumeAdminRecoveryCode(ws.AdminID, HashToken(normalized))
+			if err == nil && used {
+				ok = true
+			}
+		}
+	}
+	if !ok {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_code")), http.StatusSeeOther)
+		return
+	}
+	if err := s.store.DisableAdminTOTP(ws.AdminID); err != nil {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, "settings.totp_err_save")), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.totp_flash_disabled")), http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsAdminNewPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
@@ -1211,10 +1405,10 @@ func (s *Server) handleSettingsTokenNewPost(w http.ResponseWriter, r *http.Reque
 	name := strings.TrimSpace(r.FormValue("name"))
 	tok, raw, err := s.store.CreateAPIToken(name)
 	if err != nil {
-		s.renderSettingsPage(w, r, ws, "", err.Error(), "", "")
+		s.renderSettingsPage(w, r, ws, "", err.Error(), "", "", nil)
 		return
 	}
-	s.renderSettingsPage(w, r, ws, T(lang, "settings.api_flash_created"), "", raw, tok.Name)
+	s.renderSettingsPage(w, r, ws, T(lang, "settings.api_flash_created"), "", raw, tok.Name, nil)
 }
 
 func (s *Server) handleSettingsTokenDeletePost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
