@@ -43,6 +43,24 @@
   </form>
 </div>
 
+<div class="card" id="email">
+  <h2>{{.T "settings.email_heading"}}</h2>
+  <p class="muted">{{.T "settings.email_desc"}}</p>
+  <p>{{if .CurrentEmail}}{{.T "settings.email_current" .CurrentEmail}}{{else}}{{.T "settings.email_none"}}{{end}}</p>
+  <form method="post" action="/settings/email">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="account_email">{{.T "settings.email_label"}}</label>
+      <input id="account_email" name="email" type="email" required autocomplete="email" placeholder="{{.T "settings.email_ph"}}">
+    </div>
+    <div class="form-group">
+      <label for="email_password">{{.T "settings.email_password"}}</label>
+      <input id="email_password" name="current_password" type="password" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.email_submit"}}</button>
+  </form>
+</div>
+
 <div class="card" id="totp">
   <h2>{{.T "settings.totp_heading"}}</h2>
   <p class="muted">{{.T "settings.totp_desc"}}</p>
@@ -113,6 +131,8 @@
     <div>
       <strong>{{.Username}}</strong>
       {{if .IsCurrent}}<span class="badge badge-active">{{$.T "settings.admins_you"}}</span>{{end}}
+      {{if .Pending}}<span class="badge badge-warn">{{$.T "settings.admins_pending"}}</span>{{end}}
+      {{if .Email}}<div class="muted">{{.Email}}</div>{{end}}
       <div class="muted">{{$.T "settings.admins_created" .CreatedLabel}}</div>
     </div>
     {{if not .IsCurrent}}
@@ -141,6 +161,25 @@
     </div>
     <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.admins_create_btn"}}</button>
   </form>
+
+  {{if .EmailEnabled}}
+  <h3 style="margin-top:1.5rem">{{.T "settings.admins_invite_heading"}}</h3>
+  <p class="muted">{{.T "settings.admins_invite_desc"}}</p>
+  <form method="post" action="/settings/admins/invite">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin_invite_username">{{.T "settings.admins_username"}}</label>
+      <input id="admin_invite_username" name="username" type="text" required autocomplete="off" placeholder="{{.T "settings.admins_username_ph"}}">
+    </div>
+    <div class="form-group">
+      <label for="admin_invite_email">{{.T "settings.admins_invite_email"}}</label>
+      <input id="admin_invite_email" name="email" type="email" required autocomplete="off" placeholder="{{.T "settings.admins_invite_email_ph"}}">
+    </div>
+    <button type="submit" class="btn btn-primary btn-auto">{{.T "settings.admins_invite_submit"}}</button>
+  </form>
+  {{else}}
+  <p class="muted" style="margin-top:1.5rem">{{.T "settings.admins_invite_disabled"}}</p>
+  {{end}}
 </div>
 
 <div class="card">

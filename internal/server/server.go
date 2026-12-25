@@ -4,6 +4,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,8 @@ type Config struct {
 	Logger       *log.Logger
 	SSEKeepalive time.Duration
 	Now          func() time.Time
+	Mailer       Mailer
+	PublicURL    string
 }
 
 // Server serves both the parent Web-UI/PWA and the /api/v1/client/* protocol.
@@ -21,12 +24,15 @@ type Server struct {
 	store        *Store
 	broker       *SSEBroker
 	limiter      *LoginRateLimiter
+	resetLimiter *LoginRateLimiter
 	templates    map[string]*template.Template
 	loc          *time.Location
 	trustProxy   bool
 	logger       *log.Logger
 	sseKeepalive time.Duration
 	now          func() time.Time
+	mailer       Mailer
+	publicURL    string
 	mux          *http.ServeMux
 }
 
@@ -52,17 +58,31 @@ func New(store *Store, cfg Config) (*Server, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	publicURL := ""
+	if cfg.Mailer != nil || strings.TrimSpace(cfg.PublicURL) != "" {
+		var err error
+		publicURL, err = NormalizePublicURL(cfg.PublicURL)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Mailer == nil {
+			publicURL = ""
+		}
+	}
 
 	s := &Server{
 		store:        store,
 		broker:       NewSSEBroker(),
 		limiter:      NewLoginRateLimiter(5, time.Minute),
+		resetLimiter: NewLoginRateLimiter(5, time.Minute),
 		templates:    tmpls,
 		loc:          loc,
 		trustProxy:   cfg.TrustProxy,
 		logger:       logger,
 		sseKeepalive: keepalive,
 		now:          nowFn,
+		mailer:       cfg.Mailer,
+		publicURL:    publicURL,
 		mux:          http.NewServeMux(),
 	}
 	s.routes()
@@ -98,6 +118,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
 	s.mux.HandleFunc("GET /login/2fa", s.handleLogin2FAGet)
 	s.mux.HandleFunc("POST /login/2fa", s.handleLogin2FAPost)
+	s.mux.HandleFunc("GET /forgot-password", s.handleForgotPasswordGet)
+	s.mux.HandleFunc("POST /forgot-password", s.handleForgotPasswordPost)
+	s.mux.HandleFunc("GET /invite/{token}", s.handleInviteGet)
+	s.mux.HandleFunc("POST /invite/{token}", s.handleInvitePost)
+	s.mux.HandleFunc("GET /reset-password/{token}", s.handleResetPasswordGet)
+	s.mux.HandleFunc("POST /reset-password/{token}", s.handleResetPasswordPost)
 	s.mux.HandleFunc("POST /logout", s.requireAuth(s.handleLogoutPost))
 
 	// Web UI (authenticated + CSRF)
@@ -120,10 +146,12 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsGet))
 	s.mux.HandleFunc("POST /settings/password", s.requireAuth(s.handleSettingsPasswordPost))
+	s.mux.HandleFunc("POST /settings/email", s.requireAuth(s.handleSettingsEmailPost))
 	s.mux.HandleFunc("POST /settings/2fa/setup", s.requireAuth(s.handleSettings2FASetupPost))
 	s.mux.HandleFunc("POST /settings/2fa/enable", s.requireAuth(s.handleSettings2FAEnablePost))
 	s.mux.HandleFunc("POST /settings/2fa/disable", s.requireAuth(s.handleSettings2FADisablePost))
 	s.mux.HandleFunc("POST /settings/admins/new", s.requireAuth(s.handleSettingsAdminNewPost))
+	s.mux.HandleFunc("POST /settings/admins/invite", s.requireAuth(s.handleSettingsAdminInvitePost))
 	s.mux.HandleFunc("POST /settings/admins/{id}/delete", s.requireAuth(s.handleSettingsAdminDeletePost))
 	s.mux.HandleFunc("POST /settings/tokens/new", s.requireAuth(s.handleSettingsTokenNewPost))
 	s.mux.HandleFunc("POST /settings/tokens/{id}/delete", s.requireAuth(s.handleSettingsTokenDeletePost))

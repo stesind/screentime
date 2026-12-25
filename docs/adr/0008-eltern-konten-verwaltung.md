@@ -38,5 +38,5 @@ Die Ersteinrichtung legt über `/setup` genau ein erstes Eltern-Konto an. In Fam
   - Sitzungen und Passwörter bleiben pro Person getrennt.
   - Sichere Schutzregeln verhindern versehentliches Aussperren.
 - **Negativ:**
-  - Es gibt noch keine granularen Rollen oder eine Passwort-Reset-Funktion für andere Konten; ein vergessenes Passwort eines anderen Eltern-Kontos wird durch Löschen und Neuanlegen ersetzt (das eigene Passwort kann weiterhin geändert werden).
+  - Es gibt noch keine granularen Rollen. Ein vergessenes Passwort eines anderen Eltern-Kontos ohne hinterlegte E-Mail-Adresse wird weiterhin durch Löschen und Neuanlegen ersetzt; mit hinterlegter E-Mail-Adresse stehen seit [ADR 0010](0010-einladungen-und-passwort-reset.md) E-Mail-Einladungen und Passwort-Reset zur Verfügung (das eigene Passwort kann weiterhin geändert werden).
   - Alle Eltern-Konten teilen sich dieselben API-Tokens und können diese einsehen/widerrufen.

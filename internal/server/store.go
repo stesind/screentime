@@ -21,6 +21,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrAlreadyExists = errors.New("already exists")
+	ErrEmailExists   = errors.New("email already exists")
 	ErrLastAdmin     = errors.New("last admin")
 	slugUnsafeRe     = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
@@ -29,7 +30,9 @@ var (
 type Admin struct {
 	ID           int64
 	Username     string
+	Email        string
 	PasswordHash string
+	Pending      bool
 	CreatedAt    time.Time
 }
 
@@ -183,6 +186,7 @@ CREATE TABLE IF NOT EXISTS admins (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	username TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL,
+	email TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
 
@@ -267,10 +271,63 @@ CREATE TABLE IF NOT EXISTS web_2fa_challenges (
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS admin_invites (
+	token_hash TEXT PRIMARY KEY,
+	admin_id INTEGER NOT NULL UNIQUE REFERENCES admins(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_password_resets (
+	token_hash TEXT PRIMARY KEY,
+	admin_id INTEGER NOT NULL UNIQUE REFERENCES admins(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
 `
-	_, err := s.db.Exec(schema)
-	if err != nil {
+	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate schema: %w", err)
+	}
+	if err := s.ensureAdminEmailColumn(); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_unique ON admins(email) WHERE email <> ''`); err != nil {
+		return fmt.Errorf("migrate admin email index: %w", err)
+	}
+	return nil
+}
+
+// ensureAdminEmailColumn adds the email column to databases created before
+// email invitations/password resets were introduced.
+func (s *Store) ensureAdminEmailColumn() error {
+	rows, err := s.db.Query(`PRAGMA table_info(admins)`)
+	if err != nil {
+		return fmt.Errorf("inspect admins schema: %w", err)
+	}
+	defer rows.Close()
+
+	hasEmail := false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return fmt.Errorf("inspect admins schema: %w", err)
+		}
+		if name == "email" {
+			hasEmail = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("inspect admins schema: %w", err)
+	}
+	if hasEmail {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE admins ADD COLUMN email TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add admins.email column: %w", err)
 	}
 	return nil
 }
@@ -307,16 +364,28 @@ func (s *Store) AdminCount() (int, error) {
 }
 
 func (s *Store) CreateAdmin(username, passwordHash string) error {
+	return s.CreateAdminWithEmail(username, "", passwordHash)
+}
+
+// CreateAdminWithEmail creates a parent account with an optional email address.
+func (s *Store) CreateAdminWithEmail(username, email, passwordHash string) error {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return errors.New("Benutzername darf nicht leer sein")
 	}
-	_, err := s.db.Exec(
-		`INSERT INTO admins (username, password_hash, created_at) VALUES (?, ?, ?)`,
-		username, passwordHash, time.Now().UTC().Format(time.RFC3339),
+	normalizedEmail, err := NormalizeOptionalEmail(email)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO admins (username, password_hash, email, created_at) VALUES (?, ?, ?, ?)`,
+		username, passwordHash, normalizedEmail, time.Now().UTC().Format(time.RFC3339),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
+			if strings.Contains(strings.ToLower(err.Error()), "email") {
+				return ErrEmailExists
+			}
 			return ErrAlreadyExists
 		}
 		return err
@@ -328,15 +397,16 @@ func (s *Store) GetAdminByUsername(username string) (*Admin, error) {
 	var a Admin
 	var created string
 	err := s.db.QueryRow(
-		`SELECT id, username, password_hash, created_at FROM admins WHERE username = ?`,
+		`SELECT id, username, email, password_hash, created_at FROM admins WHERE username = ?`,
 		strings.TrimSpace(username),
-	).Scan(&a.ID, &a.Username, &a.PasswordHash, &created)
+	).Scan(&a.ID, &a.Username, &a.Email, &a.PasswordHash, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	a.Pending = a.PasswordHash == ""
 	a.CreatedAt, _ = time.Parse(time.RFC3339, created)
 	return &a, nil
 }
@@ -345,21 +415,44 @@ func (s *Store) GetAdminByID(id int64) (*Admin, error) {
 	var a Admin
 	var created string
 	err := s.db.QueryRow(
-		`SELECT id, username, password_hash, created_at FROM admins WHERE id = ?`, id,
-	).Scan(&a.ID, &a.Username, &a.PasswordHash, &created)
+		`SELECT id, username, email, password_hash, created_at FROM admins WHERE id = ?`, id,
+	).Scan(&a.ID, &a.Username, &a.Email, &a.PasswordHash, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	a.Pending = a.PasswordHash == ""
+	a.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	return &a, nil
+}
+
+// GetAdminByEmail looks up a parent account by its normalized email address.
+func (s *Store) GetAdminByEmail(email string) (*Admin, error) {
+	normalized, err := NormalizeEmail(email)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	var a Admin
+	var created string
+	err = s.db.QueryRow(
+		`SELECT id, username, email, password_hash, created_at FROM admins WHERE email = ?`, normalized,
+	).Scan(&a.ID, &a.Username, &a.Email, &a.PasswordHash, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	a.Pending = a.PasswordHash == ""
 	a.CreatedAt, _ = time.Parse(time.RFC3339, created)
 	return &a, nil
 }
 
 // ListAdmins returns all parent/admin accounts sorted by creation order.
 func (s *Store) ListAdmins() ([]Admin, error) {
-	rows, err := s.db.Query(`SELECT id, username, created_at FROM admins ORDER BY id ASC`)
+	rows, err := s.db.Query(`SELECT id, username, email, password_hash = '', created_at FROM admins ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -368,10 +461,12 @@ func (s *Store) ListAdmins() ([]Admin, error) {
 	var admins []Admin
 	for rows.Next() {
 		var a Admin
+		var pending int
 		var created string
-		if err := rows.Scan(&a.ID, &a.Username, &created); err != nil {
+		if err := rows.Scan(&a.ID, &a.Username, &a.Email, &pending, &created); err != nil {
 			return nil, err
 		}
+		a.Pending = pending != 0
 		a.CreatedAt, _ = time.Parse(time.RFC3339, created)
 		admins = append(admins, a)
 	}
@@ -419,8 +514,12 @@ func (s *Store) UpdateAdminPassword(adminID int64, newHash, keepSessionHash stri
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(`UPDATE admins SET password_hash = ? WHERE id = ?`, newHash, adminID); err != nil {
+	res, err := tx.Exec(`UPDATE admins SET password_hash = ? WHERE id = ?`, newHash, adminID)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
 	}
 	if keepSessionHash != "" {
 		if _, err := tx.Exec(`DELETE FROM web_sessions WHERE admin_id = ? AND token_hash != ?`, adminID, keepSessionHash); err != nil {
@@ -430,6 +529,39 @@ func (s *Store) UpdateAdminPassword(adminID int64, newHash, keepSessionHash stri
 		if _, err := tx.Exec(`DELETE FROM web_sessions WHERE admin_id = ?`, adminID); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_invites WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_password_resets WHERE admin_id = ?`, adminID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateAdminEmail stores a normalized email address for an account.
+func (s *Store) UpdateAdminEmail(adminID int64, email string) error {
+	normalized, err := NormalizeEmail(email)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE admins SET email = ? WHERE id = ?`, normalized, adminID)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrEmailExists
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_password_resets WHERE admin_id = ?`, adminID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -574,6 +706,222 @@ func (s *Store) DeleteLoginChallenge(raw string) error {
 	return err
 }
 
+// CreateAdminInvite creates a pending parent account (no usable password yet)
+// and a single-use invitation token.
+func (s *Store) CreateAdminInvite(username, email string, now time.Time) (*Admin, string, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil, "", errors.New("Benutzername darf nicht leer sein")
+	}
+	normalizedEmail, err := NormalizeEmail(email)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := GenerateToken()
+	if err != nil {
+		return nil, "", err
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	ts := now.Format(time.RFC3339)
+	exp := now.Add(inviteDuration).Format(time.RFC3339)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(
+		`INSERT INTO admins (username, password_hash, email, created_at) VALUES (?, '', ?, ?)`,
+		username, normalizedEmail, ts,
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			if strings.Contains(strings.ToLower(err.Error()), "email") {
+				return nil, "", ErrEmailExists
+			}
+			return nil, "", ErrAlreadyExists
+		}
+		return nil, "", err
+	}
+	adminID, err := res.LastInsertId()
+	if err != nil {
+		return nil, "", err
+	}
+	_, _ = tx.Exec(`DELETE FROM admin_invites WHERE expires_at < ?`, ts)
+	if _, err := tx.Exec(
+		`INSERT INTO admin_invites (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		HashToken(raw), adminID, exp, ts,
+	); err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return &Admin{
+		ID:        adminID,
+		Username:  username,
+		Email:     normalizedEmail,
+		Pending:   true,
+		CreatedAt: now,
+	}, raw, nil
+}
+
+// CreatePasswordReset creates (or replaces) a single-use password reset token for an admin.
+func (s *Store) CreatePasswordReset(adminID int64, now time.Time) (string, error) {
+	raw, err := GenerateToken()
+	if err != nil {
+		return "", err
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	ts := now.Format(time.RFC3339)
+	exp := now.Add(passwordResetDuration).Format(time.RFC3339)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM admins WHERE id = ?`, adminID).Scan(&exists); err != nil {
+		return "", err
+	}
+	if exists == 0 {
+		return "", ErrNotFound
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_password_resets WHERE admin_id = ?`, adminID); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_password_resets WHERE expires_at < ?`, ts); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO admin_password_resets (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		HashToken(raw), adminID, exp, ts,
+	); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+const (
+	adminInvitesTable        = "admin_invites"
+	adminPasswordResetsTable = "admin_password_resets"
+)
+
+func (s *Store) getTokenAdmin(table, raw string, now time.Time) (*Admin, error) {
+	if raw == "" {
+		return nil, ErrNotFound
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	tokenHash := HashToken(raw)
+	var adminID int64
+	var expStr string
+	err := s.db.QueryRow(
+		fmt.Sprintf(`SELECT admin_id, expires_at FROM %s WHERE token_hash = ?`, table), tokenHash,
+	).Scan(&adminID, &expStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	exp, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || now.After(exp) {
+		_, _ = s.db.Exec(fmt.Sprintf(`DELETE FROM %s WHERE token_hash = ?`, table), tokenHash)
+		return nil, ErrNotFound
+	}
+	return s.GetAdminByID(adminID)
+}
+
+// GetAdminInvite returns the pending admin for a valid invitation token.
+func (s *Store) GetAdminInvite(raw string, now time.Time) (*Admin, error) {
+	return s.getTokenAdmin(adminInvitesTable, raw, now)
+}
+
+// GetPasswordReset returns the admin for a valid password reset token.
+func (s *Store) GetPasswordReset(raw string, now time.Time) (*Admin, error) {
+	return s.getTokenAdmin(adminPasswordResetsTable, raw, now)
+}
+
+func (s *Store) redeemToken(table, raw, newHash string, now time.Time) (*Admin, error) {
+	if raw == "" {
+		return nil, ErrNotFound
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	tokenHash := HashToken(raw)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var adminID int64
+	var expStr string
+	err = tx.QueryRow(
+		fmt.Sprintf(`SELECT admin_id, expires_at FROM %s WHERE token_hash = ?`, table), tokenHash,
+	).Scan(&adminID, &expStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	exp, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || now.After(exp) {
+		_, _ = tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE token_hash = ?`, table), tokenHash)
+		_ = tx.Commit()
+		return nil, ErrNotFound
+	}
+	res, err := tx.Exec(`UPDATE admins SET password_hash = ? WHERE id = ?`, newHash, adminID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	if _, err := tx.Exec(`DELETE FROM web_sessions WHERE admin_id = ?`, adminID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_invites WHERE admin_id = ?`, adminID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_password_resets WHERE admin_id = ?`, adminID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetAdminByID(adminID)
+}
+
+// RedeemAdminInvite sets the initial password for an invited account and consumes the token.
+func (s *Store) RedeemAdminInvite(raw, newHash string, now time.Time) (*Admin, error) {
+	return s.redeemToken(adminInvitesTable, raw, newHash, now)
+}
+
+// RedeemPasswordReset sets a new password via a reset token and consumes the token.
+func (s *Store) RedeemPasswordReset(raw, newHash string, now time.Time) (*Admin, error) {
+	return s.redeemToken(adminPasswordResetsTable, raw, newHash, now)
+}
+
 func (s *Store) CreateWebSession(adminID int64) (rawToken string, sess WebSession, err error) {
 	rawToken, err = GenerateToken()
 	if err != nil {
@@ -639,7 +987,11 @@ func (s *Store) DeleteWebSession(rawToken string) error {
 }
 
 func (s *Store) CleanupExpiredSessions() {
-	_, _ = s.db.Exec(`DELETE FROM web_sessions WHERE expires_at < ?`, time.Now().UTC().Format(time.RFC3339))
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.db.Exec(`DELETE FROM web_sessions WHERE expires_at < ?`, now)
+	_, _ = s.db.Exec(`DELETE FROM admin_invites WHERE expires_at < ?`, now)
+	_, _ = s.db.Exec(`DELETE FROM admin_password_resets WHERE expires_at < ?`, now)
+	_, _ = s.db.Exec(`DELETE FROM web_2fa_challenges WHERE expires_at < ?`, now)
 }
 
 // --- Profiles ---

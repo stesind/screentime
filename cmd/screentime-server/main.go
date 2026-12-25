@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -92,10 +93,42 @@ func main() {
 		}
 	}
 
+	var mailer server.Mailer
+	publicURL := ""
+	if smtpHost := strings.TrimSpace(os.Getenv("SCREENTIME_SMTP_HOST")); smtpHost != "" {
+		port := 587
+		if rawPort := strings.TrimSpace(os.Getenv("SCREENTIME_SMTP_PORT")); rawPort != "" {
+			p, err := strconv.Atoi(rawPort)
+			if err != nil {
+				logger.Fatalf("Ungültiger SCREENTIME_SMTP_PORT %q", rawPort)
+			}
+			port = p
+		}
+		publicURL, err = server.NormalizePublicURL(os.Getenv("SCREENTIME_PUBLIC_URL"))
+		if err != nil {
+			logger.Fatalf("SCREENTIME_PUBLIC_URL fehlt oder ist ungültig: %v", err)
+		}
+		smtpMailer, err := server.NewSMTPMailer(server.SMTPConfig{
+			Host:     smtpHost,
+			Port:     port,
+			Username: strings.TrimSpace(os.Getenv("SCREENTIME_SMTP_USER")),
+			Password: os.Getenv("SCREENTIME_SMTP_PASSWORD"),
+			From:     strings.TrimSpace(os.Getenv("SCREENTIME_SMTP_FROM")),
+			TLS:      envOr("SCREENTIME_SMTP_TLS", "starttls"),
+		})
+		if err != nil {
+			logger.Fatalf("Ungültige SMTP-Konfiguration: %v", err)
+		}
+		mailer = smtpMailer
+		logger.Printf("E-Mail-Versand aktiviert (SMTP=%s:%d, TLS=%s, PublicURL=%s)", smtpHost, port, envOr("SCREENTIME_SMTP_TLS", "starttls"), publicURL)
+	}
+
 	srv, err := server.New(store, server.Config{
 		Location:   loc,
 		TrustProxy: trustProxy,
 		Logger:     logger,
+		Mailer:     mailer,
+		PublicURL:  publicURL,
 	})
 	if err != nil {
 		logger.Fatalf("Server-Initialisierung fehlgeschlagen: %v", err)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"encoding/base64"
 	"errors"
@@ -25,6 +26,9 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"setup.html",
 		"login.html",
 		"login_2fa.html",
+		"forgot_password.html",
+		"invite.html",
+		"reset_password.html",
 		"dashboard.html",
 		"profile_form.html",
 		"clients.html",
@@ -216,6 +220,7 @@ func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "setup.html", http.StatusOK, struct {
 		basePageData
 		FormUsername string
+		FormEmail    string
 	}{
 		basePageData: newBasePage(r, nil, T(lang, "setup.title"), "", "", ""),
 		FormUsername: "admin",
@@ -240,6 +245,7 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 	lang := detectLang(r)
 	_ = r.ParseForm()
 	username := strings.TrimSpace(r.FormValue("username"))
+	email := strings.TrimSpace(r.FormValue("email"))
 	password := r.FormValue("password")
 	confirm := r.FormValue("password_confirm")
 
@@ -247,15 +253,23 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, "setup.html", http.StatusBadRequest, struct {
 			basePageData
 			FormUsername string
+			FormEmail    string
 		}{
 			basePageData: newBasePage(r, nil, T(lang, "setup.title"), "", "", msg),
 			FormUsername: username,
+			FormEmail:    email,
 		})
 	}
 
 	if username == "" {
 		renderErr(T(lang, "setup.err_user"))
 		return
+	}
+	if email != "" {
+		if _, err := NormalizeEmail(email); err != nil {
+			renderErr(T(lang, "setup.err_email"))
+			return
+		}
 	}
 	if len(password) < 8 {
 		renderErr(T(lang, "setup.err_pass_len"))
@@ -271,7 +285,7 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		renderErr(T(lang, "setup.err_pass_len"))
 		return
 	}
-	if err := s.store.CreateAdmin(username, hash); err != nil {
+	if err := s.store.CreateAdminWithEmail(username, email, hash); err != nil {
 		renderErr(T(lang, "setup.err_create"))
 		return
 	}
@@ -302,8 +316,10 @@ func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, "login.html", http.StatusOK, struct {
 		basePageData
 		FormUsername string
+		EmailEnabled bool
 	}{
 		basePageData: newBasePage(r, nil, T(lang, "login.title"), "", r.URL.Query().Get("flash"), ""),
+		EmailEnabled: s.mailer != nil,
 	})
 }
 
@@ -319,8 +335,10 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, "login.html", http.StatusTooManyRequests, struct {
 			basePageData
 			FormUsername string
+			EmailEnabled bool
 		}{
 			basePageData: newBasePage(r, nil, T(lang, "login.title"), "", "", T(lang, "login.err_ratelimit", formatRetryAfterLocalized(lang, wait))),
+			EmailEnabled: s.mailer != nil,
 		})
 		return
 	}
@@ -335,9 +353,11 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, "login.html", http.StatusUnauthorized, struct {
 			basePageData
 			FormUsername string
+			EmailEnabled bool
 		}{
 			basePageData: newBasePage(r, nil, T(lang, "login.title"), "", "", T(lang, "login.err_invalid")),
 			FormUsername: username,
+			EmailEnabled: s.mailer != nil,
 		})
 		return
 	}
@@ -443,6 +463,217 @@ func (s *Server) handleLogin2FAPost(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, rawTok, isRequestHTTPS(r, s.trustProxy), sess.ExpiresAt)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// --- Forgot password, invitations & password reset ---
+
+func (s *Server) renderForgotPasswordPage(w http.ResponseWriter, r *http.Request, status int, flash, errMsg, email string) {
+	lang := detectLang(r)
+	s.renderPage(w, "forgot_password.html", status, struct {
+		basePageData
+		FormEmail    string
+		EmailEnabled bool
+	}{
+		basePageData: newBasePage(r, nil, T(lang, "forgot.title"), "", flash, errMsg),
+		FormEmail:    email,
+		EmailEnabled: s.mailer != nil,
+	})
+}
+
+func (s *Server) handleForgotPasswordGet(w http.ResponseWriter, r *http.Request) {
+	count, err := s.store.AdminCount()
+	if err == nil && count == 0 {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	if ws, _ := s.currentSession(r); ws != nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.renderForgotPasswordPage(w, r, http.StatusOK, r.URL.Query().Get("flash"), "", "")
+}
+
+func (s *Server) handleForgotPasswordPost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin", http.StatusForbidden)
+		return
+	}
+	count, err := s.store.AdminCount()
+	if err == nil && count == 0 {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	lang := detectLang(r)
+	_ = r.ParseForm()
+	emailInput := strings.TrimSpace(r.FormValue("email"))
+	if s.mailer == nil {
+		s.renderForgotPasswordPage(w, r, http.StatusBadRequest, "", "", emailInput)
+		return
+	}
+	ip := clientIP(r, s.trustProxy)
+	now := s.now()
+	if allowed, wait := s.resetLimiter.Allow(ip, now); !allowed {
+		s.renderForgotPasswordPage(w, r, http.StatusTooManyRequests, "", T(lang, "forgot.err_ratelimit", formatRetryAfterLocalized(lang, wait)), emailInput)
+		return
+	}
+	s.resetLimiter.RecordFailure(ip, now)
+
+	email, err := NormalizeEmail(emailInput)
+	if err != nil {
+		s.renderForgotPasswordPage(w, r, http.StatusBadRequest, "", T(lang, "forgot.err_invalid"), emailInput)
+		return
+	}
+	if admin, err := s.store.GetAdminByEmail(email); err == nil {
+		raw, err := s.store.CreatePasswordReset(admin.ID, now)
+		if err != nil {
+			s.logger.Printf("password reset token creation failed for admin id %d: %v", admin.ID, err)
+		} else {
+			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+			if err := s.sendPasswordResetEmail(ctx, lang, admin, raw); err != nil {
+				s.logger.Printf("password reset email delivery failed: %v", err)
+			}
+			cancel()
+		}
+	}
+	http.Redirect(w, r, "/forgot-password?flash="+url.QueryEscape(T(lang, "forgot.flash_sent")), http.StatusSeeOther)
+}
+
+func (s *Server) renderInvitePage(w http.ResponseWriter, r *http.Request, status int, raw string, admin *Admin, errMsg string) {
+	lang := detectLang(r)
+	action := ""
+	invitedUser := ""
+	invitedEmail := ""
+	if admin != nil && raw != "" {
+		action = "/invite/" + url.PathEscape(raw)
+		invitedUser = admin.Username
+		invitedEmail = admin.Email
+	}
+	s.renderPage(w, "invite.html", status, struct {
+		basePageData
+		Valid        bool
+		Action       string
+		InvitedUser  string
+		InvitedEmail string
+	}{
+		basePageData: newBasePage(r, nil, T(lang, "invite.title"), "", "", errMsg),
+		Valid:        admin != nil,
+		Action:       action,
+		InvitedUser:  invitedUser,
+		InvitedEmail: invitedEmail,
+	})
+}
+
+func (s *Server) handleInviteGet(w http.ResponseWriter, r *http.Request) {
+	raw := r.PathValue("token")
+	admin, err := s.store.GetAdminInvite(raw, s.now())
+	if err != nil {
+		s.renderInvitePage(w, r, http.StatusBadRequest, "", nil, T(detectLang(r), "invite.err_invalid"))
+		return
+	}
+	s.renderInvitePage(w, r, http.StatusOK, raw, admin, "")
+}
+
+func (s *Server) handleInvitePost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin", http.StatusForbidden)
+		return
+	}
+	lang := detectLang(r)
+	raw := r.PathValue("token")
+	admin, err := s.store.GetAdminInvite(raw, s.now())
+	if err != nil {
+		s.renderInvitePage(w, r, http.StatusBadRequest, "", nil, T(lang, "invite.err_invalid"))
+		return
+	}
+	_ = r.ParseForm()
+	password := r.FormValue("password")
+	confirm := r.FormValue("password_confirm")
+	if len(password) < 8 {
+		s.renderInvitePage(w, r, http.StatusBadRequest, raw, admin, T(lang, "invite.err_pass_len"))
+		return
+	}
+	if password != confirm {
+		s.renderInvitePage(w, r, http.StatusBadRequest, raw, admin, T(lang, "invite.err_pass_match"))
+		return
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		s.renderInvitePage(w, r, http.StatusBadRequest, raw, admin, T(lang, "invite.err_pass_len"))
+		return
+	}
+	if _, err := s.store.RedeemAdminInvite(raw, hash, s.now()); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			s.renderInvitePage(w, r, http.StatusBadRequest, "", nil, T(lang, "invite.err_invalid"))
+			return
+		}
+		s.renderInvitePage(w, r, http.StatusInternalServerError, raw, admin, T(lang, "invite.err_save"))
+		return
+	}
+	http.Redirect(w, r, "/login?flash="+url.QueryEscape(T(lang, "invite.flash_done")), http.StatusSeeOther)
+}
+
+func (s *Server) renderResetPasswordPage(w http.ResponseWriter, r *http.Request, status int, raw string, valid bool, errMsg string) {
+	lang := detectLang(r)
+	action := ""
+	if valid && raw != "" {
+		action = "/reset-password/" + url.PathEscape(raw)
+	}
+	s.renderPage(w, "reset_password.html", status, struct {
+		basePageData
+		Valid  bool
+		Action string
+	}{
+		basePageData: newBasePage(r, nil, T(lang, "reset.title"), "", "", errMsg),
+		Valid:        valid,
+		Action:       action,
+	})
+}
+
+func (s *Server) handleResetPasswordGet(w http.ResponseWriter, r *http.Request) {
+	raw := r.PathValue("token")
+	if _, err := s.store.GetPasswordReset(raw, s.now()); err != nil {
+		s.renderResetPasswordPage(w, r, http.StatusBadRequest, "", false, T(detectLang(r), "reset.err_invalid"))
+		return
+	}
+	s.renderResetPasswordPage(w, r, http.StatusOK, raw, true, "")
+}
+
+func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		http.Error(w, "Invalid origin", http.StatusForbidden)
+		return
+	}
+	lang := detectLang(r)
+	raw := r.PathValue("token")
+	if _, err := s.store.GetPasswordReset(raw, s.now()); err != nil {
+		s.renderResetPasswordPage(w, r, http.StatusBadRequest, "", false, T(lang, "reset.err_invalid"))
+		return
+	}
+	_ = r.ParseForm()
+	password := r.FormValue("password")
+	confirm := r.FormValue("password_confirm")
+	if len(password) < 8 {
+		s.renderResetPasswordPage(w, r, http.StatusBadRequest, raw, true, T(lang, "reset.err_pass_len"))
+		return
+	}
+	if password != confirm {
+		s.renderResetPasswordPage(w, r, http.StatusBadRequest, raw, true, T(lang, "reset.err_pass_match"))
+		return
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		s.renderResetPasswordPage(w, r, http.StatusBadRequest, raw, true, T(lang, "reset.err_pass_len"))
+		return
+	}
+	if _, err := s.store.RedeemPasswordReset(raw, hash, s.now()); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			s.renderResetPasswordPage(w, r, http.StatusBadRequest, "", false, T(lang, "reset.err_invalid"))
+			return
+		}
+		s.renderResetPasswordPage(w, r, http.StatusInternalServerError, raw, true, T(lang, "reset.err_save"))
+		return
+	}
+	http.Redirect(w, r, "/login?flash="+url.QueryEscape(T(lang, "reset.flash_done")), http.StatusSeeOther)
 }
 
 func (s *Server) handleLogoutPost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
@@ -1179,6 +1410,8 @@ type apiTokenView struct {
 type adminView struct {
 	ID           int64
 	Username     string
+	Email        string
+	Pending      bool
 	CreatedLabel string
 	IsCurrent    bool
 }
@@ -1218,12 +1451,20 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 			LastSeenLabel: lastSeen,
 		})
 	}
+	currentEmail := ""
+	if ws != nil {
+		if current, err := s.store.GetAdminByID(ws.AdminID); err == nil {
+			currentEmail = current.Email
+		}
+	}
 	admins, _ := s.store.ListAdmins()
 	adminViews := make([]adminView, 0, len(admins))
 	for _, a := range admins {
 		adminViews = append(adminViews, adminView{
 			ID:           a.ID,
 			Username:     a.Username,
+			Email:        a.Email,
+			Pending:      a.Pending,
 			CreatedLabel: formatDateTimeLocalized(lang, a.CreatedAt.In(s.loc)),
 			IsCurrent:    ws != nil && a.ID == ws.AdminID,
 		})
@@ -1240,6 +1481,8 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		TOTPQRDataURI   template.URL
 		RecoveryCodes   []string
 		Admins          []adminView
+		EmailEnabled    bool
+		CurrentEmail    string
 		APITokens       []apiTokenView
 		NewAPIToken     string
 		NewAPITokenName string
@@ -1255,6 +1498,8 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, ws *
 		TOTPQRDataURI:   totpQRDataURI,
 		RecoveryCodes:   recoveryCodes,
 		Admins:          adminViews,
+		EmailEnabled:    s.mailer != nil,
+		CurrentEmail:    currentEmail,
 		APITokens:       views,
 		NewAPIToken:     newToken,
 		NewAPITokenName: newTokenName,
@@ -1377,6 +1622,78 @@ func (s *Server) handleSettingsAdminNewPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.admins_flash_created")), http.StatusSeeOther)
+}
+
+func (s *Server) handleSettingsEmailPost(w http.ResponseWriter, r *http.Request, ws *WebSession) {
+	lang := detectLang(r)
+	redirectError := func(key string) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, key)), http.StatusSeeOther)
+	}
+	admin, err := s.store.GetAdminByID(ws.AdminID)
+	if err != nil || !VerifyPassword(r.FormValue("current_password"), admin.PasswordHash) {
+		redirectError("settings.email_err_password")
+		return
+	}
+	email, err := NormalizeEmail(r.FormValue("email"))
+	if err != nil {
+		redirectError("settings.email_err_invalid")
+		return
+	}
+	if err := s.store.UpdateAdminEmail(ws.AdminID, email); err != nil {
+		if errors.Is(err, ErrEmailExists) {
+			redirectError("settings.email_err_exists")
+			return
+		}
+		redirectError("settings.email_err_save")
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.email_flash_saved")), http.StatusSeeOther)
+}
+
+func (s *Server) handleSettingsAdminInvitePost(w http.ResponseWriter, r *http.Request, _ *WebSession) {
+	lang := detectLang(r)
+	redirectError := func(key string) {
+		http.Redirect(w, r, "/settings?error="+url.QueryEscape(T(lang, key)), http.StatusSeeOther)
+	}
+	if s.mailer == nil {
+		redirectError("settings.admins_invite_disabled")
+		return
+	}
+	username := strings.TrimSpace(r.FormValue("username"))
+	emailRaw := strings.TrimSpace(r.FormValue("email"))
+	if username == "" {
+		redirectError("settings.admins_err_user")
+		return
+	}
+	email, err := NormalizeEmail(emailRaw)
+	if err != nil {
+		redirectError("settings.admins_invite_err_email")
+		return
+	}
+	admin, raw, err := s.store.CreateAdminInvite(username, email, s.now())
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrEmailExists):
+			redirectError("settings.admins_invite_err_email_exists")
+		case errors.Is(err, ErrAlreadyExists):
+			redirectError("settings.admins_err_exists")
+		default:
+			redirectError("settings.admins_err_create")
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	err = s.sendInviteEmail(ctx, lang, admin, raw)
+	cancel()
+	if err != nil {
+		s.logger.Printf("invite email delivery failed: %v", err)
+		if delErr := s.store.DeleteAdmin(admin.ID); delErr != nil {
+			s.logger.Printf("cleanup of pending invited admin failed: %v", delErr)
+		}
+		redirectError("settings.admins_invite_err_send")
+		return
+	}
+	http.Redirect(w, r, "/settings?flash="+url.QueryEscape(T(lang, "settings.admins_invite_flash_sent")), http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsAdminDeletePost(w http.ResponseWriter, r *http.Request, ws *WebSession) {

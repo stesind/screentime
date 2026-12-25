@@ -13,3 +13,4 @@ Dieses Verzeichnis dokumentiert die wesentlichen Architekturentscheidungen für 
 | [0007](0007-home-assistant-integration.md) | Home-Assistant-Integration über Admin-REST-API (API-Tokens) | Akzeptiert | 2026-12-20 |
 | [0008](0008-eltern-konten-verwaltung.md) | Mehrere Eltern-Konten mit gemeinsamen Rechten | Akzeptiert | 2026-12-25 |
 | [0009](0009-totp-2fa.md) | Zwei-Faktor-Authentifizierung per TOTP | Akzeptiert | 2026-12-25 |
+| [0010](0010-einladungen-und-passwort-reset.md) | E-Mail-Einladungen und Passwort-Reset für Eltern-Konten | Akzeptiert | 2026-12-25 |

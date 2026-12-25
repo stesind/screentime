@@ -22,6 +22,17 @@ Stand / Last updated: 2026-12-25
 - Sessions laufen standardmäßig 14 Tage; Logout, Passwortänderung und Kontolöschung invalidieren Sitzungen. Bei höherem Schutzbedarf die Session-Dauer im Code verkürzen.
 - Der Login-Rate-Limiter arbeitet **in-memory** und wird bei einem Neustart zurückgesetzt; er ist kein dauerhaftes Account-Lockout. Starke Passwörter und HTTPS bleiben daher wichtig.
 
+### E-Mail-Versand, Einladungen & Passwort-Reset
+
+- Der E-Mail-Versand ist optional und wird ausschließlich über `SCREENTIME_SMTP_*`-Umgebungsvariablen in der `chmod 600` geschützten `.env` konfiguriert; SMTP-Zugangsdaten gehören nicht ins Repository oder in Logs. Bei nicht konfiguriertem SMTP sind Einladungs- und Reset-Funktionen deaktiviert.
+- `SCREENTIME_PUBLIC_URL` muss die tatsächliche externe Basis-URL enthalten (z. B. `https://screentime.home.sindz.de`). E-Mail-Links werden ausschließlich daraus gebaut, nie aus dem `Host`-Header, um Host-Header-Injection/Phishing-Links zu verhindern.
+- SMTP möglichst mit `SCREENTIME_SMTP_TLS=starttls` (Port 587) oder `tls` (implizites TLS, z. B. Port 465) betreiben. `none` nur für ein vertrauenswürdiges lokales Relay verwenden; Zugangsdaten werden nur nach TLS-Aushandlung per AUTH PLAIN übertragen.
+- Einladungs- (7 Tage) und Passwort-Reset-Tokens (1 Stunde) sind zufällige 256-Bit-Werte, werden nur als SHA-256-Hash in SQLite gespeichert, sind einmalig verwendbar und laufen ab. Ein erneuter Reset-Request ersetzt den vorherigen Link.
+- Eingeladene Konten haben bis zur Annahme kein nutzbares Passwort und können sich nicht anmelden. Ein Passwort-Reset invalidiert alle Sessions des Kontos, entfernt offene Einladungs-/Reset-Tokens, deaktiviert TOTP aber nicht (ein Login benötigt weiterhin den zweiten Faktor).
+- `POST /forgot-password` antwortet für existierende und nicht existierende Adressen identisch (keine Konten-Enumeration) und wird pro IP begrenzt. Fehlermeldungen verraten nicht, ob eine Adresse existiert; Versandfehler werden nur serverseitig geloggt.
+- E-Mail-Adressen können nur nach Eingabe des aktuellen Passworts geändert werden; Adressen sind über einen partiellen Unique-Index eindeutig. E-Mail-Adressen, Links und SMTP-Zugangsdaten werden nicht geloggt.
+- Wer E-Mail-Versand nicht benötigt, sollte `SCREENTIME_SMTP_HOST` leer lassen/auskommentieren. Bei externem SMTP-Anbieter sieht dieser Empfängeradresse, Benutzername und Einladungs-/Reset-Link; die `.env` und Backups entsprechend schützen.
+
 ### API-Tokens & Clients
 
 - API-Tokens (z. B. für Home Assistant) sind mächtige Admin-Tokens: nur bei Bedarf anlegen, getrennt speichern und bei Verdacht sofort widerrufen.
@@ -30,7 +41,7 @@ Stand / Last updated: 2026-12-25
 
 ### Daten & Backups
 
-- Die SQLite-Datenbank enthält Eltern-Benutzernamen, Passwort-Hashes, TOTP-Geheimnisse (im Klartext, Dateirechte `0600`), gehashte Wiederherstellungscodes, Kind-Namen, Linux-Benutzernamen, Rechnernamen und Nutzungszeiten. Sie ist **nicht at-rest verschlüsselt** – Datenträgerverschlüsselung bzw. sichere Backups verwenden.
+- Die SQLite-Datenbank enthält Eltern-Benutzernamen, optionale E-Mail-Adressen, Passwort-Hashes, TOTP-Geheimnisse (im Klartext, Dateirechte `0600`), gehashte Wiederherstellungscodes, gehashte Einladungs-/Reset-Tokens, Kind-Namen, Linux-Benutzernamen, Rechnernamen und Nutzungszeiten. Sie ist **nicht at-rest verschlüsselt** – Datenträgerverschlüsselung bzw. sichere Backups verwenden.
 - Backups der Datenbank (`/data/screentime.db`) und der Konfiguration (`~/containers/screentime/.env`) nur verschlüsselt und zugriffsgeschützt ablegen.
 - Keine unnötigen Daten dauerhaft aufbewahren; nicht mehr benötigte Profile, Rechner und Tokens löschen.
 
@@ -47,7 +58,7 @@ Passkeys sind derzeit **nicht implementiert**; TOTP ist der verfügbare zweite F
 
 ## English
 
-`screentime` is designed for self-hosted operation in a home network. The application includes multiple protections (Argon2id password hashes, server-side sessions, CSRF protection, login rate limiting, hashed client/API tokens, optional TOTP 2FA), but secure operation also depends on the environment.
+`screentime` is designed for self-hosted operation in a home network. The application includes multiple protections (Argon2id password hashes, server-side sessions, CSRF protection, login rate limiting, hashed client/API tokens, optional TOTP 2FA, and optional email invitations/password resets with hashed single-use tokens), but secure operation also depends on the environment.
 
 ### Network & HTTPS
 
@@ -65,6 +76,17 @@ Passkeys sind derzeit **nicht implementiert**; TOTP ist der verfügbare zweite F
 - Sessions last 14 days by default; logout, password change, and account deletion invalidate sessions. Shorten the session duration in code for higher security requirements.
 - The login rate limiter is **in-memory** and resets on restart; it is not a persistent account lockout. Strong passwords and HTTPS remain essential.
 
+### Email Delivery, Invitations & Password Reset
+
+- Email delivery is optional and configured exclusively through `SCREENTIME_SMTP_*` environment variables in the `chmod 600` `.env`; SMTP credentials must not be committed or logged. Without `SCREENTIME_SMTP_HOST`, invitation and reset features are disabled.
+- `SCREENTIME_PUBLIC_URL` must contain the actual external base URL (e.g. `https://screentime.home.sindz.de`). Email links are built only from it, never from the `Host` header, to prevent host-header injection/phishing links.
+- Prefer `SCREENTIME_SMTP_TLS=starttls` (port 587) or `tls` (implicit TLS, e.g. port 465). Use `none` only with a trusted local relay; credentials are sent via AUTH PLAIN only after TLS negotiation.
+- Invitation (7 days) and password reset (1 hour) tokens are random 256-bit values stored only as SHA-256 hashes in SQLite, are single-use, and expire. A new reset request replaces the previous link.
+- Invited accounts have no usable password until accepted and cannot sign in. Password reset invalidates all sessions of the account, removes pending invitation/reset tokens, but does not disable TOTP (logging in still requires the second factor).
+- `POST /forgot-password` responds identically for existing and non-existing addresses (no account enumeration) and is rate-limited per IP. Error messages do not reveal whether an address exists; delivery failures are logged server-side only.
+- Email addresses can only be changed after entering the current password; addresses are unique via a partial unique index. Email addresses, links, and SMTP credentials are never logged.
+- If email delivery is not needed, leave `SCREENTIME_SMTP_HOST` empty/commented out. With an external SMTP provider, that provider sees recipient address, username, and invitation/reset link; protect `.env` and backups accordingly.
+
 ### API Tokens & Clients
 
 - API tokens (e.g. for Home Assistant) are powerful admin tokens: create only when needed, store separately, and revoke immediately on suspicion.
@@ -73,7 +95,7 @@ Passkeys sind derzeit **nicht implementiert**; TOTP ist der verfügbare zweite F
 
 ### Data & Backups
 
-- The SQLite database contains parent usernames, password hashes, TOTP secrets (plaintext, file mode `0600`), hashed recovery codes, child names, Linux usernames, computer names, and usage times. It is **not encrypted at rest** – use disk encryption and secure backups.
+- The SQLite database contains parent usernames, optional email addresses, password hashes, TOTP secrets (plaintext, file mode `0600`), hashed recovery codes, hashed invitation/reset tokens, child names, Linux usernames, computer names, and usage times. It is **not encrypted at rest** – use disk encryption and secure backups.
 - Store backups of the database (`/data/screentime.db`) and configuration (`~/containers/screentime/.env`) encrypted and access-protected.
 - Do not retain unnecessary data; delete profiles, computers, and tokens that are no longer needed.
 

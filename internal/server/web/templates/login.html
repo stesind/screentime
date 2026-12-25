@@ -21,6 +21,9 @@
       </div>
       <button type="submit" class="btn btn-primary">{{.T "login.submit"}}</button>
     </form>
+    {{if .EmailEnabled}}
+    <p class="muted" style="margin-top:1rem"><a href="/forgot-password">{{.T "login.forgot"}}</a></p>
+    {{end}}
   </div>
 </div>
 {{end}}

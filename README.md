@@ -6,6 +6,7 @@ Schlanke, selbstgehostete Bildschirmzeit-Steuerung für Linux-Kinderrechner (**A
 
 * **Kind-Profile** mit Tageslimits & erlaubten Zeitfenstern pro Wochentag (rechnerübergreifende Zeitzählung bei mehreren PCs)
 * **Mehrere Eltern-Konten** mit gemeinsamen Rechten (anlegen/löschen unter **Einstellungen → Eltern-Konten**, letztes Konto geschützt)
+* **E-Mail-Einladungen & Passwort-Reset:** Neue Eltern-Konten können optional per E-Mail eingeladen werden und ihr Passwort selbst setzen; mit hinterlegter E-Mail-Adresse steht ein sicherer Passwort-Reset per E-Mail zur Verfügung (SMTP-Konfiguration per Umgebungsvariablen)
 * **Zwei-Faktor-Authentifizierung (TOTP)** pro Eltern-Konto mit Authenticator-App und einmaligen Wiederherstellungscodes (unter **Einstellungen → Zwei-Faktor-Authentifizierung**)
 * **7-Tage-Verbrauchsdiagramm (Family-Link-Stil):** Gestapelte Säulen pro Kind mit farbigen Schichten pro Rechner, Y-Achsen-Skala, Limit-Linie, Farblegende und antippbaren Tagesdetails
 * **Sofort-Aktionen per Handy/PWA:** `+15 Min`, `+30 Min`, `-15 Min`, `Sofort sperren` und `Entsperren` mit Echtzeit-Push über Server-Sent Events (SSE), inkl. DE/EN-Mehrsprachigkeit und Auto/Hell/Dunkel-Theme
@@ -68,9 +69,10 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
 ### Eltern-Konten verwalten
 
 * Die Ersteinrichtung über `/setup` legt das erste Eltern-Konto an.
-* Unter **Einstellungen → Eltern-Konten** können weitere Eltern-Konten mit eigenem Benutzernamen und Passwort angelegt sowie andere Konten gelöscht werden. Alle Eltern-Konten haben dieselben Rechte.
+* Unter **Einstellungen → Eltern-Konten** können weitere Eltern-Konten mit eigenem Benutzernamen und Passwort angelegt sowie andere Konten gelöscht werden. Alternativ kannst du ein Konto **per E-Mail einladen** (siehe unten); die eingeladene Person setzt ihr Passwort selbst über einen Einladungslink.
 * Schutzregeln: Das aktuell angemeldete Konto kann nicht gelöscht werden, das letzte verbleibende Eltern-Konto ebenfalls nicht. Beim Löschen eines Kontos werden dessen aktive Sitzungen sofort abgemeldet.
 * Das eigene Passwort änderst du unter **Einstellungen → Passwort ändern**; dabei werden die übrigen Sitzungen deines Kontos abgemeldet.
+* Unter **Einstellungen → E-Mail-Adresse** hinterlegst du eine E-Mail-Adresse für dein Konto (Änderungen erfordern das aktuelle Passwort). Sie wird für den Passwort-Reset benötigt.
 
 ### Zwei-Faktor-Authentifizierung (TOTP)
 
@@ -78,6 +80,37 @@ Konfiguration und Daten liegen unter `~/containers/screentime/`, die Quadlet-Uni
 * Nach **2FA einrichten** werden ein QR-Code, ein Base32-Schlüssel und eine `otpauth://`-URL angezeigt; mit einem 6-stelligen Code bestätigst du die Aktivierung.
 * Bei der Aktivierung werden **acht Wiederherstellungscodes** einmalig angezeigt. Jeder Code kann einmal für die Anmeldung verwendet werden, falls du keinen Zugriff auf dein Authenticator-Gerät hast.
 * Beim Login fragt ScreenTime nach Passwort und gültigem TOTP-Code bzw. Wiederherstellungscode. Zum Deaktivieren sind aktuelles Passwort und ein gültiger Code nötig.
+
+### E-Mail-Einladungen & Passwort-Reset
+
+Der E-Mail-Versand ist **optional** und wird über Umgebungsvariablen konfiguriert (in `~/containers/screentime/.env`). Ohne `SCREENTIME_SMTP_HOST` bleiben E-Mail-Einladungen und der Passwort-Reset deaktiviert; die manuelle Kontoanlage in den Einstellungen funktioniert weiterhin.
+
+* **Einladung:** Unter **Einstellungen → Eltern-Konten → Per E-Mail einladen** gibst du Benutzername und E-Mail-Adresse ein. ScreenTime legt ein wartendes Konto an und sendet einen Einladungslink (7 Tage gültig). Die eingeladene Person wählt über den Link ihr eigenes Passwort; vorher ist keine Anmeldung möglich.
+* **Passwort-Reset:** Über **Passwort vergessen?** auf der Anmeldeseite kann eine E-Mail-Adresse angegeben werden. Existiert ein Konto mit dieser Adresse, wird ein Reset-Link (1 Stunde gültig) an die hinterlegte Adresse gesendet. Die Antwort ist bewusst immer gleich, um keine Konten zu verraten.
+* **Sicherheit:** Einladungs- und Reset-Tokens werden nur als SHA-256-Hash in der SQLite-Datenbank gespeichert, sind einmalig verwendbar und laufen ab. Ein Passwort-Reset meldet alle bestehenden Sitzungen ab und lässt eine aktive TOTP-2FA unangetastet. Fehlversuche/Anfragen für den Reset-Versand werden pro IP begrenzt. Der E-Mail-Link verwendet ausschließlich `SCREENTIME_PUBLIC_URL`, nie den `Host`-Header der Anfrage.
+* **Deaktivieren:** Variablen auskommentieren/entfernen und `systemctl --user restart screentime.service` ausführen.
+
+| Umgebungsvariable | Pflicht bei E-Mail | Beschreibung |
+| --- | --- | --- |
+| `SCREENTIME_PUBLIC_URL` | ja | Extern erreichbare Basis-URL ohne Pfad, z. B. `https://screentime.example.com` (muss zum Aufruf im Browser passen). |
+| `SCREENTIME_SMTP_HOST` | ja | SMTP-Server-Hostname. Ist sie leer, ist der E-Mail-Versand deaktiviert. |
+| `SCREENTIME_SMTP_PORT` | nein | SMTP-Port (Standard: `587`; für implizites TLS z. B. `465`). |
+| `SCREENTIME_SMTP_USER` | nein | SMTP-Benutzername für AUTH PLAIN (bei Mailjet/den meisten Anbietern erforderlich). |
+| `SCREENTIME_SMTP_PASSWORD` | nein | SMTP-Passwort bzw. API-Key; nur in der `chmod 600` geschützten `.env` speichern. |
+| `SCREENTIME_SMTP_FROM` | ja | Absender, z. B. `ScreenTime <screentime@example.com>`; Anzeigename optional. |
+| `SCREENTIME_SMTP_TLS` | nein | `starttls` (Standard), `tls` (implizites TLS) oder `none` (nur für lokale Relays). |
+
+Beispiel für `~/containers/screentime/.env` (Werte anpassen, keine echten Zugangsdaten einchecken):
+
+```dotenv
+SCREENTIME_PUBLIC_URL=https://screentime.example.com
+SCREENTIME_SMTP_HOST=smtp.example.com
+SCREENTIME_SMTP_PORT=587
+SCREENTIME_SMTP_USER=screentime
+SCREENTIME_SMTP_PASSWORD=sehr-geheimes-passwort
+SCREENTIME_SMTP_FROM=screentime@example.com
+SCREENTIME_SMTP_TLS=starttls
+```
 
 ### Wichtig: Benutzerzuordnung & Client-Token-Rotation
 

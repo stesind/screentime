@@ -11,6 +11,10 @@
         <input id="username" name="username" type="text" required autocomplete="username" value="{{.FormUsername}}">
       </div>
       <div class="form-group">
+        <label for="email">{{.T "setup.email"}}</label>
+        <input id="email" name="email" type="email" autocomplete="email" placeholder="{{.T "setup.email_ph"}}" value="{{.FormEmail}}">
+      </div>
+      <div class="form-group">
         <label for="password">{{.T "setup.password"}}</label>
         <div class="password-wrap">
           <input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
