@@ -20,7 +20,7 @@ Eltern-Konten schützen die Bildschirmzeit-Steuerung und können Profile, Rechne
    - Fehlversuche laufen über den vorhandenen Login-Rate-Limiter; Wiederherstellungscodes sind einmalig verwendbar.
 
 3. **Verwaltung in den Einstellungen:**
-   - `POST /settings/2fa/setup` erzeugt ein vorläufiges Geheimnis.
+   - `POST /settings/2fa/setup` erzeugt ein vorläufiges Geheimnis; in den Einstellungen werden QR-Code (serverseitig per `github.com/skip2/go-qrcode` als PNG erzeugt), Base32-Schlüssel und `otpauth://`-URL angezeigt.
    - `POST /settings/2fa/enable` bestätigt es mit einem TOTP-Code und zeigt einmalig acht Wiederherstellungscodes an.
    - `POST /settings/2fa/disable` verlangt das aktuelle Passwort und einen gültigen TOTP- oder Wiederherstellungscode.
 
@@ -39,10 +39,21 @@ Eltern-Konten schützen die Bildschirmzeit-Steuerung und können Profile, Rechne
 ## Konsequenzen
 
 - **Positiv:**
-  - Deutlich höherer Schutz der Eltern-Konten ohne neue Laufzeitabhängigkeiten.
+  - Deutlich höherer Schutz der Eltern-Konten; TOTP selbst nutzt nur die Go-Standardbibliothek, für die QR-Code-Darstellung kommt lediglich `github.com/skip2/go-qrcode` hinzu.
   - Wiederherstellungscodes verhindern Aussperrung bei Verlust des Authenticator-Geräts (sofern die Codes sicher aufbewahrt wurden).
   - Bestehende Login-/CSRF-/Rate-Limit-Mechanismen werden wiederverwendet.
 - **Negativ:**
   - Kein Passkey-/WebAuthn-Support; TOTP ist nicht phishing-resistent.
   - Das TOTP-Geheimnis liegt unverschlüsselt in der lokalen SQLite-DB (Dateirechte `0600`, wie die übrigen Daten); Schutz hängt von der Systemsicherheit des NAS ab.
   - Bei Verlust von Authenticator und Wiederherstellungscodes bleibt nur der direkte DB-Eingriff durch jemanden mit NAS-Zugriff.
+
+## Ausblick: Passkeys / WebAuthn
+
+Passkeys sind bewusst nicht Teil dieser Entscheidung. Eine spätere Ergänzung benötigt:
+
+- WebAuthn-Bibliothek (z. B. `github.com/go-webauthn/webauthn`) und exakte RP-ID-/Origin-Konfiguration (`screentime.home.sindz.de` / `https://screentime.home.sindz.de`) sowie HTTPS.
+- Tabellen für Credentials (Credential-ID, Public Key, Sign-Counter, Transports, AAGUID, Name, Zeitstempel) und kurzlebige Registration-/Login-Challenges.
+- Browser-JavaScript für `navigator.credentials.create()` und `navigator.credentials.get()` in der Web-UI sowie CSRF-/Rate-Limit-Schutz für die Begin-/Finish-Endpunkte.
+- Tests mit gemockten WebAuthn-Antworten bzw. virtuellem Authenticator; Passwort-/TOTP-Fallback muss erhalten bleiben, um Aussperrung zu vermeiden.
+
+Siehe auch [SECURITY.md](../../SECURITY.md) für Betriebs- und Sicherheitshinweise.

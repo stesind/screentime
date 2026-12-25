@@ -13,9 +13,9 @@
   <h2>Privacy Notice</h2>
   <p><strong>screentime</strong> is a strictly local, self-hosted application running on your own hardware. No data is transmitted to external servers, clouds, analytics, or third-party services.</p>
   <ul>
-    <li><strong>Data stored locally (SQLite):</strong> Admin username &amp; Argon2id password hash, session token hashes, child profile display names, schedules/limits, daily screen time totals in seconds, client computer names, Linux usernames, and SHA-256-hashed client/API tokens.</li>
+    <li><strong>Data stored locally (SQLite):</strong> Admin username &amp; Argon2id password hash, session token hashes, optional TOTP secret (plaintext, DB mode 0600), SHA-256-hashed recovery codes and 2FA challenges, child profile display names, schedules/limits, daily screen time totals in seconds, client computer names, Linux usernames, and SHA-256-hashed client/API tokens.</li>
     <li><strong>Explicitly NOT collected:</strong> No screenshots, no keylogging, no browsing history, no URL/DNS logs, no application lists, and no location data.</li>
-    <li><strong>Cookies &amp; local storage:</strong> Only strictly necessary functional storage: <code>screentime_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> over HTTPS), optionally <code>screentime_lang</code> for your language preference, and <code>screentime_theme</code> in <code>localStorage</code> for Auto/Light/Dark theme. No tracking cookies, no external CDNs.</li>
+    <li><strong>Cookies &amp; local storage:</strong> Only strictly necessary functional storage: <code>screentime_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> over HTTPS), optionally the short-lived 2FA challenge cookie <code>screentime_2fa</code> (path <code>/login</code>, valid for 5 minutes), optionally <code>screentime_lang</code> for your language preference, and <code>screentime_theme</code> in <code>localStorage</code> for Auto/Light/Dark theme. No tracking cookies, no external CDNs.</li>
     <li><strong>Responsibility &amp; deletion:</strong> The operator of this self-hosted instance is solely responsible for it. Profiles, computers, and tokens can be deleted at any time in the UI; local client daily usage files are automatically pruned after 14 days.</li>
   </ul>
 </section>
@@ -34,9 +34,9 @@
   <h2>Datenschutzerklärung</h2>
   <p><strong>screentime</strong> ist eine rein lokal betriebene Self-Hosting-Anwendung auf eigener Hardware. Es werden keine Daten an externe Server, Clouds, Analyse- oder Drittanbieter-Dienste übertragen.</p>
   <ul>
-    <li><strong>Lokal gespeicherte Daten (SQLite):</strong> Admin-Benutzername &amp; Argon2id-Passwort-Hash, Session-Token-Hashes, Kind-Profilnamen, Zeitpläne/Limits, tägliche Bildschirmzeit in Sekunden, Client-Rechnernamen, Linux-Benutzernamen sowie gehashte Client-/API-Tokens.</li>
+    <li><strong>Lokal gespeicherte Daten (SQLite):</strong> Admin-Benutzername &amp; Argon2id-Passwort-Hash, Session-Token-Hashes, optionales TOTP-Geheimnis (Klartext, DB-Rechte 0600), SHA-256-Hashes von Wiederherstellungscodes und 2FA-Challenges, Kind-Profilnamen, Zeitpläne/Limits, tägliche Bildschirmzeit in Sekunden, Client-Rechnernamen, Linux-Benutzernamen sowie gehashte Client-/API-Tokens.</li>
     <li><strong>Nicht erhoben:</strong> Keine Screenshots, kein Keylogging, kein Browserverlauf, keine URL-/DNS-Logs, keine App-Listen und keine Standortdaten.</li>
-    <li><strong>Cookies &amp; lokaler Speicher:</strong> Ausschließlich technisch notwendige Einträge: <code>screentime_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> bei HTTPS), optional <code>screentime_lang</code> für die gewählte Sprache sowie <code>screentime_theme</code> im <code>localStorage</code> für das Farbschema (Auto/Hell/Dunkel). Keine Tracking-Cookies, keine externen CDNs.</li>
+    <li><strong>Cookies &amp; lokaler Speicher:</strong> Ausschließlich technisch notwendige Einträge: <code>screentime_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> bei HTTPS), optional das kurzlebige 2FA-Challenge-Cookie <code>screentime_2fa</code> (Pfad <code>/login</code>, 5 Minuten gültig), optional <code>screentime_lang</code> für die gewählte Sprache sowie <code>screentime_theme</code> im <code>localStorage</code> für das Farbschema (Auto/Hell/Dunkel). Keine Tracking-Cookies, keine externen CDNs.</li>
     <li><strong>Verantwortlichkeit &amp; Löschung:</strong> Verantwortlich ist ausschließlich der jeweilige Betreiber dieser Instanz. Profile, Clients und Tokens können jederzeit in der Oberfläche gelöscht werden; lokale Client-Tageszähler werden nach 14 Tagen automatisch bereinigt.</li>
   </ul>
 </section>

@@ -2,7 +2,7 @@
 
 *Sprache: **Deutsch** · [English](PRIVACY.en.md)*
 
-**Stand:** 2026-12-20
+**Stand:** 2026-12-25
 
 Diese Software (**screentime**) ist eine reine **Self-Hosting-Anwendung** für den Betrieb auf eigener Hardware (z. B. einem privaten Heim-NAS). Der Entwickler bzw. das Repository-Projekt betreibt **keinen zentralen Dienst**, erhält **keine Daten** aus deiner Installation und setzt **keine Telemetrie-, Analyse- oder Drittanbieter-Dienste** ein.
 
@@ -12,7 +12,7 @@ Verantwortlicher im Sinne der DSGVO (sofern anwendbar) ist ausschließlich die j
 
 Alle Daten verbleiben ausschließlich in der lokalen SQLite-Datenbank auf deinem eigenen Server (`/data/screentime.db`) sowie als lokaler Offline-Cache auf den verbundenen Linux-Clients (`/var/lib/screentime/` und flüchtig unter `/run/screentime/`):
 
-* **Eltern-/Admin-Konten:** Benutzername, Argon2id-Passwort-Hash, Zeitstempel der Erstellung sowie serverseitige Session-Token-Hashes (`screentime_session`-Cookie).
+* **Eltern-/Admin-Konten:** Benutzername, Argon2id-Passwort-Hash, Zeitstempel der Erstellung sowie serverseitige Session-Token-Hashes (`screentime_session`-Cookie). Bei aktivierter 2FA zusätzlich das TOTP-Geheimnis (Klartext in der lokalen SQLite-DB, Dateirechte `0600`), SHA-256-Hashes der Wiederherstellungscodes sowie kurzlebige, gehashte 2FA-Challenges.
 * **Kind-Profile & Regeln:** Gewählter Profilname (Anzeigename), Tageslimits, erlaubte Zeitfenster, Karenzzeit, heutige Bonusminuten sowie optional ein Sperrzeitpunkt (`locked_until`).
 * **Client-Rechner & Zuordnungen:** Rechnername, SHA-256-Hash des Client-Bearer-Tokens, letzter Kontaktzeitpunkt (`last_seen`) sowie Zuordnung von Linux-Benutzernamen zu Kind-Profilen.
 * **Nutzungsdaten (aggregiert):** Kumulierte tägliche Bildschirmzeit in Sekunden pro Kind-Profil, Rechner und Datum sowie der aktuelle Aktiv-/Sperrstatus.
@@ -28,7 +28,7 @@ Alle Daten verbleiben ausschließlich in der lokalen SQLite-Datenbank auf deinem
 
 ## 3. Cookies & lokale Speicherung im Browser
 
-Die Web-Oberfläche verwendet ausschließlich **technisch notwendige Cookies und lokalen Browserspeicher**: das Session-Cookie (`screentime_session` mit `HttpOnly`, `SameSite=Lax` und `Secure` bei HTTPS) zur Anmeldung der Eltern, optional `screentime_lang` für die gewählte Sprache (`de`/`en`) sowie optional `screentime_theme` im `localStorage` für das gewählte Farbschema (Auto/Hell/Dunkel). Bei Installation als PWA speichert der Browser-Service-Worker lediglich statische Oberflächendateien (CSS/JS/Icons) lokal im Cache. Es werden keine Tracking- oder Werbe-Cookies eingesetzt.
+Die Web-Oberfläche verwendet ausschließlich **technisch notwendige Cookies und lokalen Browserspeicher**: das Session-Cookie (`screentime_session` mit `HttpOnly`, `SameSite=Lax` und `Secure` bei HTTPS) zur Anmeldung der Eltern, optional das kurzlebige 2FA-Challenge-Cookie (`screentime_2fa`, Pfad `/login`, 5 Minuten gültig), optional `screentime_lang` für die gewählte Sprache (`de`/`en`) sowie optional `screentime_theme` im `localStorage` für das gewählte Farbschema (Auto/Hell/Dunkel). Bei Installation als PWA speichert der Browser-Service-Worker lediglich statische Oberflächendateien (CSS/JS/Icons) lokal im Cache. Es werden keine Tracking- oder Werbe-Cookies eingesetzt.
 
 ## 4. Protokolldateien (Logs)
 

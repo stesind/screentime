@@ -224,9 +224,23 @@ cards:
       {% endfor %}
 ```
 
+## Sicherheit & sicherer Betrieb
+
+Wichtige Hinweise für einen sicheren Betrieb (HTTPS/Traefik, `SCREENTIME_TRUST_PROXY`, starke Passwörter und 2FA, API-Tokens, Sessions, Datenbank-/Backup-Schutz, Netzwerkbeschränkung, Passkey-Ausblick) stehen ausführlich in [SECURITY.md](SECURITY.md).
+
+Kurzfassung:
+
+* Web-UI ausschließlich über HTTPS/Traefik betreiben; Port `8080` nicht direkt veröffentlichen.
+* `SCREENTIME_TRUST_PROXY=true` nur hinter einem vertrauenswürdigen Reverse Proxy setzen.
+* Individuelle starke Passwörter, TOTP-2FA und sichere Aufbewahrung der Wiederherstellungscodes.
+* API-Tokens nur bei Bedarf anlegen, getrennt speichern und bei Verdacht widerrufen.
+* SQLite-Datenbank und Backups schützen (keine Verschlüsselung at rest); Datenträgerverschlüsselung nutzen.
+* Zugriff auf LAN/VPN beschränken und System, Container sowie Clients aktuell halten.
+
 ## Lizenz, Datenschutz & Haftungsausschluss
 
 * **Lizenz / License:** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
+* **Sicherheit / Security:** [SECURITY.md](SECURITY.md)
 * **Datenschutzerklärung / Privacy Notice:** [Deutsch (PRIVACY.md)](PRIVACY.md) · [English (PRIVACY.en.md)](PRIVACY.en.md)
 * **Haftungsausschluss / Disclaimer:** [Deutsch (DISCLAIMER.md)](DISCLAIMER.md) · [English (DISCLAIMER.en.md)](DISCLAIMER.en.md)
 
