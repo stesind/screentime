@@ -540,6 +540,9 @@ func TestParentAccountManagement(t *testing.T) {
 	if !strings.Contains(body, "mama") || !strings.Contains(body, "eltern") {
 		t.Fatal("expected both parent accounts in settings HTML")
 	}
+	if !strings.Contains(body, `id="admins"`) || !strings.Contains(body, `href="/settings#admins"`) {
+		t.Fatal("expected parent accounts anchor and menu link in settings HTML")
+	}
 	if !strings.Contains(body, "/settings/admins/"+strconv.FormatInt(second.ID, 10)+"/delete") {
 		t.Fatal("expected delete action for second parent account")
 	}
